@@ -4,7 +4,7 @@
 // (abap2UI5/browser-layout-editor) - so that a reader who knows one of them
 // finds the same thing under the same name in the same place in the others.
 //
-// This file exists twice, byte for byte: src/shell/family.mjs in
+// This file exists twice, byte for byte: src/family/family.mjs in
 // abap2UI5/browser-playground (the source) and src/family.js in
 // abap2UI5/browser-layout-editor (the copy, which has no build step). The
 // layout editor's `npm test` compares the two (test/family.test.mjs there).
