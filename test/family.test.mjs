@@ -2,7 +2,7 @@
 // abap2UI5/browser-playground. Two things are kept the same in both
 // repositories, and this test notices when they are not:
 //
-// - src/family.js is the playground's src/shell/family.mjs byte for byte
+// - src/family.js is the playground's src/family/family.mjs byte for byte
 //   (the tools, the shared storage keys, the ABAP releases, the words and
 //   the Export menu's labels). Change it over there and copy it here.
 // - the palette in styles.css is the playground's src/shell/shell.css: the
@@ -80,8 +80,12 @@ function compare(theirs, ours, which) {
   }
 }
 
-test('src/family.js is the playground\'s src/shell/family.mjs, byte for byte', async (t) => {
-  const p = await playground('src/shell/family.mjs');
+// The playground moved the file from src/shell/ to src/family/ (the folder
+// of what the abap2UI5 tools share); the old place is asked for only while
+// the new one is not on its main yet.
+test('src/family.js is the playground\'s src/family/family.mjs, byte for byte', async (t) => {
+  let p = await playground('src/family/family.mjs');
+  if (p.text === null) p = await playground('src/shell/family.mjs');
   if (p.text === null) { t.skip(p.why); return; }
   assert.equal(readFileSync(`${root}/src/family.js`, 'utf8'), p.text, `src/family.js differs from ${p.from} - copy it over unchanged`);
 });
