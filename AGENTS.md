@@ -98,7 +98,7 @@ sunken page with the mark, "abap2UI5" and the tool's name in the accent,
 the work on white cards (18px radius, hairline, soft shadow, 14px apart),
 pills for everything that is pressed, Inter (`fonts/`, self-hosted).
 
-- **`src/family.js` is the playground's `src/shell/family.mjs`, byte for
+- **`src/family.js` is the playground's `src/family/family.mjs`, byte for
   byte** - the four tools (`TOOLS`), the shared storage keys, the ABAP
   releases, the words and the Export menu's labels. Never edit it here:
   change it in the playground and copy it over. `test/family.test.mjs`
