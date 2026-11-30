@@ -12,14 +12,15 @@ import { validate, checkClassName, normalizeDesign } from './model.js';
 import { generateClass, fileName } from './abap.js';
 import { generateClassSource } from './clas.js';
 import { toXml } from './xml.js';
-import { state, on, loadPrefs, savePrefs, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab } from './ui/store.js';
-import { $, toast, download } from './ui/dom.js';
+import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab } from './ui/store.js';
+import { $, toast, toastError, download } from './ui/dom.js';
 import { renderInsert, renderInsertTarget, onInsertKey } from './ui/insert.js';
 import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/layers.js';
 import { renderInspector } from './ui/inspector.js';
 import { renderData, renderIssues } from './ui/data.js';
 import { renderCode, highlightCode, setCode, setView, copyText, codeText } from './ui/code.js';
-import { loadPreview, postPreview, sendPreview, renderEventLog, themePreview } from './ui/preview.js';
+import { loadPreview, postPreview, sendPreview, renderEventLog, themePreview, onThemeFallback } from './ui/preview.js';
+import { layoutCanvas, wireCanvasLayout } from './ui/device.js';
 import { handleDrop, copySelection, pasteSelection, addControlByName, addControl } from './ui/edit.js';
 import { openPalette } from './ui/palette.js';
 import { newDialog, importDialog, openClassDialog, openClassFromUrl, openClassFromPlayground, recentDialog, shareLink, openFile, saveDesign, saveToBrowser, exportZip, openIn, openInVscode } from './ui/files.js';
@@ -27,7 +28,7 @@ import { onKey, helpDialog } from './ui/keys.js';
 import { wireAppearance, wireFullscreen } from './ui/appearance.js';
 import { fillToolMenu, fillOpenIn } from './ui/tools.js';
 import { fillReleaseSelect, releaseOfDesign, designRelease, rememberRelease } from './ui/release.js';
-import { followAppearance } from './ui/canvas-theme.js';
+import { followAppearance, canvasTheme } from './ui/canvas-theme.js';
 import { fillUi5List, readUi5, minorOf } from './ui/ui5field.js';
 import { wirePhoneTabs, showPane, onPhone } from './ui/phone.js';
 import { showFirstSteps, closeFirstSteps } from './ui/first-steps.js';
@@ -209,19 +210,16 @@ function wire() {
     const ln = e.target.closest('.ln[data-node]');
     if (ln && !getSelection().toString()) select(ln.dataset.node, { fromCode: true, extend: e.ctrlKey || e.metaKey || e.shiftKey });
   });
-  // a device width is the width the view gets: zoomed out, the frame on
-  // screen is that much narrower, the view inside as wide as before
+  // a device width is the width the view gets: zoomed out, or wider than
+  // the pane, the frame on screen is that much narrower, the view inside as
+  // wide as before (src/ui/device.js)
   const setDevice = (w) => {
     state.prefs.device = w;
-    const z = Number(state.prefs.zoom) || 1;
-    $('#deviceFrame').style.width = w.endsWith('px') ? `${parseFloat(w) * z}px` : w;
-    const f = $('#preview');
-    f.style.zoom = z === 1 ? '' : String(z);
-    f.style.width = z === 1 ? '' : `${100 / z}%`;
-    f.style.height = z === 1 ? '' : `${100 / z}%`;
+    layoutCanvas();
     for (const b of document.querySelectorAll('[data-device]')) b.classList.toggle('active', b.dataset.device === w);
   };
   setDevice(state.prefs.device);
+  wireCanvasLayout();
   for (const b of document.querySelectorAll('[data-device]')) b.onclick = () => { setDevice(b.dataset.device); savePrefs(); };
   const zoom = $('#zoom');
   zoom.value = String(Number(state.prefs.zoom) || 1);
@@ -231,16 +229,36 @@ function wire() {
   theme.value = state.prefs.theme || 'auto';
   const themeChosen = followAppearance(themePreview);
   theme.onchange = () => { state.prefs.theme = theme.value; savePrefs(); themeChosen(); loadPreview(); };
+  // A theme the canvas's UI5 does not have (Belize went with newer
+  // releases): UI5 shows its default instead. The select says what is
+  // shown - back on Auto - and offers that theme no more on this UI5.
+  const themeName = (v) => { const o = [...theme.options].find((x) => x.value === v); return o ? o.dataset.name || o.textContent : v; };
+  onThemeFallback((picked, shown, version) => {
+    const name = themeName(picked);
+    const opt = [...theme.options].find((x) => x.value === picked);
+    if (opt) { opt.dataset.name = name; opt.disabled = true; opt.textContent = `${name} (not in UI5 ${version})`; }
+    state.prefs.theme = 'auto';
+    theme.value = 'auto';
+    savePrefs();
+    // Auto may be the dark one: the canvas takes it in place
+    if (canvasTheme() !== shown) themePreview(canvasTheme());
+    themeChosen();
+    toast(`UI5 ${version} has no ${name} theme - the canvas shows ${themeName(shown)}, the theme is back on Auto`);
+  });
+  const offerAllThemes = () => { for (const o of theme.options) if (o.disabled) { o.disabled = false; o.textContent = o.dataset.name; } };
   // the UI5 of the canvas: a release of the list, any version or a URL
   const ver = $('#ui5version');
   fillUi5List($('#ui5versions'));
-  ver.value = state.prefs.ui5 && !state.prefs.ui5.startsWith('local') ? state.prefs.ui5 : '';
+  ver.value = canvasUi5() && !canvasUi5().startsWith('local') ? canvasUi5() : '';
   ver.onchange = () => {
     const v = readUi5(ver.value);
     if (v === null) { ver.classList.add('invalid'); toast('A version like 1.71 or 1.71.80, the URL of a UI5 of your own, or latest'); return; }
     ver.classList.remove('invalid');
     ver.value = v;
     state.prefs.ui5 = v;
+    // typed here, it is the user's choice - a link's UI5 no longer holds
+    delete state.linkUi5;
+    offerAllThemes();
     const minor = minorOf(v);
     if (minor !== null && minor < 102 && /^sap_horizon/.test(state.prefs.theme)) {
       state.prefs.theme = state.prefs.theme === 'sap_horizon_dark' ? 'sap_fiori_3_dark' : 'sap_fiori_3';
@@ -313,7 +331,7 @@ function openLinkedDesign() {
   if (!location.hash.startsWith('#d=')) return;
   designFromLink(location.hash).then((d) => {
     if (d) { replaceDesign(d); toast(`Opened ${d.className} from the link`); }
-  }).catch((err) => toast(`The link holds no design: ${err.message}`))
+  }).catch((err) => toastError(err.message))
     .finally(() => history.replaceState(null, '', location.pathname + location.search));
 }
 openLinkedDesign();

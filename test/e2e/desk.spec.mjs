@@ -1,0 +1,238 @@
+// Browser tests of the desk at every width and of the canvas as a device:
+// the three columns down to the phone's breakpoint, the bar's status, the
+// zoom and the device widths (the view whole, a pointer that still lands),
+// a UI5 or a theme the canvas cannot load, and the canvas started before
+// the editor's modules are there.
+import { test, expect, waitRendered } from './fixtures.mjs';
+
+const preview = (page) => page.frameLocator('#preview');
+const box = (page, sel) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; });
+const nodeIds = (page, type) => page.evaluate((t) => {
+  const out = [];
+  const walk = (n) => { if (n.type === t) out.push(n.id); for (const l of Object.values(n.aggs || {})) l.forEach(walk); };
+  walk(window.designer.state.design.root);
+  return out;
+}, type);
+const selected = (page) => page.evaluate(() => window.designer.state.selected);
+const canvasSize = (page) => preview(page).locator('html').evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+// where a control of the canvas is on the editor's page: the frame's box,
+// and the control's box inside it, scaled (the frame is sandboxed, so the
+// box is asked inside it; Playwright's own boxes do not know a frame's
+// transform)
+// (a form wraps its labels and fields in elements named after them: the
+// control is the one that is not a wrapper)
+const control = (page, id) => preview(page).locator(`[id$="--${id}"]:not([id*="-wrapperfor-"])`).first();
+async function onPage(page, id) {
+  // UI5 lays the view out again after the canvas changed its size: the
+  // control is where it stays once two looks agree
+  const look = () => control(page, id).evaluate((el) => { const r = el.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}`; });
+  await expect(async () => {
+    const before = await look();
+    await page.waitForTimeout(150);
+    expect(await look()).toBe(before);
+  }).toPass();
+  const f = await page.locator('#preview').evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, scale: r.width / el.offsetWidth }; });
+  const b = await control(page, id).evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; });
+  return { x: f.left + b.left * f.scale, y: f.top + b.top * f.scale, cx: f.left + (b.left + b.width / 2) * f.scale, cy: f.top + (b.top + b.height / 2) * f.scale, scale: f.scale };
+}
+
+test('between the phone and 900px the desk keeps its three columns and its height', async ({ designer: page }) => {
+  for (const width of [821, 900, 1024]) {
+    await page.setViewportSize({ width, height: 700 });
+    // nothing to scroll: the page is the window
+    expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight])).toEqual([width, 700]);
+    const drawer = await box(page, '#drawer');
+    const stage = await box(page, '.stage');
+    const inspector = await box(page, '#inspector');
+    // side by side, in that order, each with room to work in
+    expect(drawer.right).toBeLessThanOrEqual(stage.left);
+    expect(stage.right).toBeLessThanOrEqual(inspector.left);
+    expect(inspector.right).toBeLessThanOrEqual(width);
+    expect(Math.abs(drawer.top - inspector.top)).toBeLessThan(2);
+    expect(drawer.width).toBeGreaterThanOrEqual(200);
+    expect(stage.width).toBeGreaterThanOrEqual(260);
+    expect(inspector.width).toBeGreaterThanOrEqual(240);
+    await expect(page.locator('#phoneTabs')).toBeHidden();
+    await expect(page.locator('#deviceFrame')).toBeVisible();
+  }
+});
+
+test('the status has room for what was done at 1440px, and its full text in the title', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => { d.description = 'Customer form, saved'; }));
+  const status = page.locator('#statusText');
+  await expect(status).toHaveText('saved in this browser');
+  expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(status).toHaveAttribute('title', 'saved in this browser');
+  // the bar stays one line
+  expect((await box(page, '.appbar')).height).toBeLessThan(60);
+});
+
+test('the File menu stays on a phone\'s screen', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [button, menu] of [['#btnFile', '#fileMenu'], ['#btnExport', '#exportMenu']]) {
+    await page.locator(button).click();
+    await expect(page.locator(menu)).toBeVisible();
+    const m = await box(page, menu);
+    expect(m.left).toBeGreaterThanOrEqual(0);
+    expect(m.right).toBeLessThanOrEqual(390);
+    await page.keyboard.press('Escape');
+  }
+});
+
+test('the canvas at 50% shows the whole view at half its size, and the pointer still lands', async ({ designer: page }) => {
+  const save = (await nodeIds(page, 'Button'))[0];
+  const form = (await nodeIds(page, 'form:SimpleForm'))[0];
+  for (const device of ['100%', '820px', '390px']) {
+    await page.locator(`[data-device="${device}"]`).click();
+    await page.locator('#zoom').selectOption('1');
+    const full = await box(page, '#deviceFrame');
+    await page.locator('#zoom').selectOption('0.5');
+    const frame = await box(page, '#deviceFrame');
+    const canvas = await box(page, '#preview');
+    // the canvas fills the frame, no more: nothing of the view is cut off
+    expect(Math.abs(canvas.width - frame.width)).toBeLessThan(1.5);
+    expect(Math.abs(canvas.height - frame.height)).toBeLessThan(1.5);
+    // and the view has the device's width, twice the height it has room
+    // for at 100% (Tablet: 820px, however narrow the pane is)
+    const view = await canvasSize(page);
+    const scale = canvas.width / view.width;
+    expect(scale).toBeLessThanOrEqual(0.5);
+    if (device !== '100%') expect(view.width).toBe(parseInt(device, 10));
+    else expect(Math.abs(view.width - full.width * 2)).toBeLessThan(2);
+    expect(Math.abs(view.height * scale - frame.height)).toBeLessThan(2);
+    // a click selects the control under the pointer
+    await page.evaluate(() => window.designer.select('root'));
+    let at = await onPage(page, save);
+    await page.mouse.click(at.cx, at.cy);
+    await expect.poll(() => selected(page)).toBe(save);
+    // the context menu opens where the pointer is
+    await page.mouse.click(at.cx, at.cy, { button: 'right' });
+    const menu = await box(page, '.menu.ctx');
+    expect(Math.abs(menu.left - at.cx)).toBeLessThan(4);
+    await page.keyboard.press('Escape');
+    // a double-click edits the text there
+    at = await onPage(page, form);
+    await page.mouse.dblclick(at.x + 30 * at.scale, at.y + 20 * at.scale);
+    const field = page.locator('.inline-edit');
+    await expect(field).toHaveValue('Customer data');
+    const f = await field.boundingBox();
+    expect(Math.abs(f.x - at.x)).toBeLessThan(4);
+    expect(Math.abs(f.y - at.y)).toBeLessThan(4);
+    await page.keyboard.press('Escape');
+    // a drag over the canvas marks, and a drop takes, the control under
+    // the point the editor's shield hands over
+    const label = (await nodeIds(page, 'Label'))[1];
+    at = await onPage(page, label);
+    const fire = (type) => page.evaluate(([type, x, y]) => {
+      if (type === 'dragstart') { document.dispatchEvent(new DragEvent('dragstart', { bubbles: true })); return; }
+      const data = new DataTransfer();
+      data.setData('text/plain', 'dsg:new:Button');
+      document.querySelector('#dropShield').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data }));
+    }, [type, at.cx, at.cy]);
+    await fire('dragstart');
+    await expect(page.locator('#dropShield')).toBeVisible();
+    await fire('dragover');
+    await expect(control(page, label)).toHaveClass(/dsg-drop/);
+    await fire('drop');
+    // next to the label it was dropped on
+    await expect.poll(() => page.evaluate((id) => {
+      const list = window.designer.state.design.root.aggs.content[0].aggs.content[0].aggs.content;
+      const i = list.findIndex((n) => n.id === id);
+      return list[i + 1] && list[i + 1].type;
+    }, label)).toBe('Button');
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await nodeIds(page, 'Button')).length).toBe(2);
+    await waitRendered(page);
+  }
+});
+
+test('Tablet is 820px to the view: fitted into a narrower pane, and the bar says so', async ({ designer: page }) => {
+  const note = page.locator('#fitNote');
+  await expect(note).toBeHidden();
+  await page.locator('[data-device="820px"]').click();
+  // Split at 1440px leaves the canvas less than 820px
+  const pane = await box(page, '#canvasPane');
+  expect(pane.width).toBeLessThan(820);
+  expect((await canvasSize(page)).width).toBe(820);
+  const frame = await box(page, '#deviceFrame');
+  expect(frame.right).toBeLessThanOrEqual(pane.right);
+  expect(frame.left).toBeGreaterThanOrEqual(pane.left);
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText(`${Math.round(frame.width / 820 * 100)}% to fit`);
+  await expect(note).toHaveAttribute('title', /820px/);
+  // Desktop is the pane's width - not the same view as Tablet
+  await page.locator('[data-device="100%"]').click();
+  await expect(note).toBeHidden();
+  expect((await canvasSize(page)).width).toBeLessThan(820);
+  // with room for it, Tablet is shown as it is
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.locator('[data-view="canvas"]').click();
+  await page.locator('[data-device="820px"]').click();
+  await expect(note).toBeHidden();
+  expect(Math.round((await box(page, '#deviceFrame')).width)).toBe(820);
+  expect((await canvasSize(page)).width).toBe(820);
+});
+
+test('a UI5 that does not load is said at once, on the canvas and at the UI5 field', async ({ page, ui5 }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.clear();
+    localStorage.setItem('abap2ui5-designer:first-steps', 'closed');
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  const field = page.locator('#ui5version');
+  // a URL with no UI5 behind it, as a version the CDN does not have
+  await field.fill('/no-such-ui5/');
+  await field.dispatchEvent('change');
+  // well inside the 25 seconds the canvas waits for a UI5 that never starts
+  await expect(page.locator('#previewStatus')).toContainText('UI5 /no-such-ui5/ did not load', { timeout: 10_000 });
+  await expect(page.locator('#previewStatus')).toHaveClass(/error/);
+  await expect(field).toHaveClass(/invalid/);
+  await expect(field).toHaveAttribute('title', /did not load/);
+  await expect(preview(page).locator('#dsg-loading')).toContainText('UI5 did not load from /no-such-ui5/resources/sap-ui-core.js');
+  // stored, and the canvas started early on the next visit: said again
+  await page.goto('/index.html');
+  await expect(page.locator('#previewStatus')).toContainText('did not load', { timeout: 10_000 });
+  await expect(page.locator('#ui5version')).toHaveClass(/invalid/);
+});
+
+test('a theme the canvas\'s UI5 does not have falls back in the open', async ({ designer: page }) => {
+  const version = await preview(page).locator('html').evaluate(() => window.sap.ui.version);
+  const minor = Number(version.split('.')[1]);
+  // Belize left OpenUI5 with the newer releases (seen gone in 1.144)
+  test.skip(minor < 144, `UI5 ${version} may still have Belize`);
+  const theme = page.locator('#theme');
+  await theme.selectOption('sap_belize');
+  await expect(page.locator('#statusText')).toContainText(`UI5 ${version} has no Belize theme`);
+  await expect(theme).toHaveValue('auto');
+  await expect(theme.locator('option[value="sap_belize"]')).toBeDisabled();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('abap2ui5-designer:prefs')).theme)).toBe('auto');
+  expect(await preview(page).locator('html').evaluate(() => window.sap.ui.getCore().getConfiguration().getTheme())).toMatch(/^sap_horizon/);
+});
+
+test('@render the canvas boots with the layout and unified libraries, started before the editor listens', async ({ page, ui5 }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window) return;
+    try { localStorage.clear(); localStorage.setItem('abap2ui5-designer:first-steps', 'closed'); } catch { /* fresh context */ }
+  });
+  // the editor's modules come late: UI5 is ready, and has said so, before
+  // anybody listens - the editor asks again and gets its answer
+  let previews = 0;
+  page.on('request', (r) => { if (/\/preview\.html/.test(r.url())) previews += 1; });
+  await page.route(/\/src\/app\.js/, async (route) => {
+    await page.frameLocator('#preview').locator('html').evaluate(() => new Promise((ok) => {
+      const check = () => (window.sap && window.sap.ui && window.sap.ui.getCore && !document.getElementById('dsg-loading') ? ok() : setTimeout(check, 50));
+      check();
+    }));
+    await route.continue();
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  expect(previews).toBe(1);
+  expect(await page.evaluate(() => window.dsgEarlyPreview)).toBeNull();
+  await expect(page.locator('#previewStatus')).toBeHidden();
+  const libs = await page.frameLocator('#preview').locator('html').evaluate(() => Object.keys(window.sap.ui.getCore().getLoadedLibraries()));
+  expect(libs).toEqual(expect.arrayContaining(['sap.m', 'sap.ui.layout', 'sap.ui.unified']));
+});

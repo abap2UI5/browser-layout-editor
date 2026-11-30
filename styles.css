@@ -213,13 +213,18 @@ button.cmd { display: flex; gap: 10px; align-items: center; min-width: 210px; ju
 .stage-body.view-canvas .code-pane { display: none; }
 .stage-body.view-code { grid-template-columns: 1fr; }
 .stage-body.view-code .canvas-pane { display: none; }
-.canvas-pane { display: flex; justify-content: center; padding: 14px; min-height: 0; min-width: 0; background: var(--panel-2); position: relative; }
+.canvas-pane { display: flex; flex-direction: column; align-items: center; padding: 14px; min-height: 0; min-width: 0; background: var(--panel-2); position: relative; }
 .preview-status { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 3; max-width: calc(100% - 40px); padding: 5px 12px; border-radius: 8px; font-size: 12px; background: var(--panel); color: var(--muted); border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-status.error { color: var(--error); border-color: var(--error); }
 .preview-status.warn { color: var(--warn); border-color: var(--warn); }
 .preview-status button.link { margin-left: 10px; font-size: 12px; }
-.device-frame { width: 100%; height: 100%; max-width: 100%; transition: width .15s; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0.125rem 0 rgba(34,53,72,.15), 0 0.5rem 1rem 0 rgba(34,53,72,.15); }
-.device-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+/* The frame is the view as it is on screen; the canvas inside has the
+   width of the device and is scaled into it (src/ui/device.js) - the zoom,
+   and a device wider than the pane. */
+.device-frame { flex: 1 1 0; min-height: 0; width: 100%; max-width: 100%; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0.125rem 0 rgba(34,53,72,.15), 0 0.5rem 1rem 0 rgba(34,53,72,.15); }
+.device-frame iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; display: block; transform-origin: 0 0; }
+.fit-note { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.fit-note[hidden] { display: none; }
 .device-frame { position: relative; }
 .drop-shield { position: absolute; inset: 0; z-index: 1; }
 .drop-shield[hidden] { display: none; }
@@ -282,7 +287,10 @@ button.cmd { display: flex; gap: 10px; align-items: center; min-width: 210px; ju
 
 /* data */
 .attr { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 8px; background: var(--panel); }
-.attr-head { display: grid; grid-template-columns: minmax(0, 1fr) 84px auto 28px; gap: 4px; align-items: center; }
+/* the name on a line of its own: beside the type, the arrows and the ✕ it
+   had 46px in the drawer - "birthday" did not fit */
+.attr-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; gap: 4px; align-items: center; }
+.attr-head input.aname { grid-column: 1 / -1; }
 .move { display: inline-flex; gap: 2px; }
 .move button.icon { width: 22px; padding: 0; }
 .attr-head input.aname { font-family: var(--mono); }
@@ -308,8 +316,11 @@ table.rows td input[type=checkbox] { width: auto; }
 .issue.info .lvl { color: var(--muted); }
 .issue { cursor: default; }
 .issue.at { cursor: pointer; }
-.issue .itext { flex: 1; min-width: 0; }
-.issue button.fix { flex: none; padding: 2px 8px; font-size: 12px; }
+/* the text keeps a readable line: a fix that does not fit beside it goes
+   under it */
+.issue { flex-wrap: wrap; }
+.issue .itext { flex: 1 1 150px; min-width: 0; overflow-wrap: anywhere; }
+.issue button.fix { flex: none; max-width: 100%; margin-left: 22px; padding: 2px 8px; font-size: 12px; white-space: normal; text-align: left; }
 
 /* dialog, command palette, toast */
 .dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(720px, calc(100vw - 32px)); background: var(--panel); color: var(--text); }
@@ -348,15 +359,8 @@ table.rows .nested-rows { margin: 2px 0 2px 12px; border-left: 2px solid var(--l
   .stage-body.view-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr); }
   .stage-body.view-split .code-pane { border-left: none; border-top: 1px solid var(--line); }
 }
-@media (max-width: 900px) {
-  .workspace { grid-template-columns: 1fr; grid-auto-rows: minmax(300px, auto); }
-  .resizer { display: none; }
-  body { height: auto; }
-  .stage { min-height: 640px; }
-  button.cmd span { display: none; }
-  button.cmd { min-width: 0; }
-  .cmd-icon { display: block; }
-}
+/* a narrow desk keeps its three columns down to the phone's breakpoint
+   (820px, below) - the side panes give way, see .workspace */
 
 /* several controls selected */
 .multi-bar { margin: 10px 14px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft); display: flex; flex-direction: column; gap: 4px; }
@@ -447,7 +451,9 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
 .menu button:hover { background: var(--panel-2); color: var(--text); }
 
 /* the cards */
-.workspace { padding: 0 14px 14px; grid-template-columns: var(--drawer-w) 14px minmax(0, 1fr) 14px var(--inspector-w); }
+/* the side panes give way on a narrow desk (821px and up, the phone's
+   layout is below): the stage keeps a third of the width */
+.workspace { padding: 0 14px 14px; grid-template-columns: min(var(--drawer-w), 28vw) 14px minmax(0, 1fr) 14px min(var(--inspector-w), 32vw); }
 .resizer { background: transparent; position: relative; }
 .resizer::after { content: ""; position: absolute; top: 30%; bottom: 30%; left: 6px; width: 2px; border-radius: 2px; background: transparent; }
 .resizer:hover, .resizer:active { background: transparent; }
@@ -480,9 +486,6 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
 
 @media (max-width: 1280px) {
   .stage-body.view-split .code-pane { border-top: 1px solid var(--line); }
-}
-@media (max-width: 900px) {
-  .workspace { grid-template-columns: 1fr; gap: 14px; padding: 0 8px 8px; }
 }
 
 /* ------------------------------------------- the bar, as in every tool
@@ -526,6 +529,27 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
 .appbar .bar-status button.link.warn { color: var(--muted); }
 .appbar .bar-status button.link[hidden] { display: none; }
 .cmd-icon { display: none; }
+/* Up to 1600px the bar has no room to spare, and the status had 65px of
+   it at 1440: the palette is its icon and its key there, the class name
+   field a little narrower - what they give goes to the status. */
+@media (min-width: 821px) and (max-width: 1600px) {
+  .appbar button.cmd { min-width: 0; }
+  .appbar button.cmd .cmd-text { display: none; }
+  .cmd-icon { display: block; }
+  .appbar .classfield #className { width: 160px; }
+  /* and the status keeps room for a short line ("saved in this browser"):
+     a bar too narrow for that wraps its right end, as it does anyway
+     below 1280px, rather than squeeze the status to nothing */
+  .bar-status { min-width: 120px; }
+}
+@media (min-width: 821px) and (max-width: 1400px) {
+  .appbar .classfield #description { flex-basis: 100px; width: 100px; }
+}
+/* the drawer's four tabs in a drawer at its narrowest */
+@media (max-width: 1000px) {
+  .rail { padding: 0 4px; }
+  .rail-btn { padding-left: 4px; padding-right: 4px; font-size: 12.5px; }
+}
 
 /* the UI5 of the canvas, labelled as the class field is */
 .ui5-label { color: var(--muted); font-weight: 600; margin-right: -4px; }
@@ -537,22 +561,22 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
 .help table.keys { margin-top: 4px; }
 
 /* ------------------------------------------------ first steps
-   The playground's first-steps strip: one line over the bottom of the
-   canvas, drawn upwards from a zero-height anchor so it never moves the view. */
-.first-steps-anchor { position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: 6; container-type: inline-size; }
+   The playground's first-steps strip, under the canvas: it takes its own
+   room in the pane, so it never lies over the view's footer, and its chips
+   wrap rather than run under the close button. */
+.first-steps-anchor { flex: none; align-self: stretch; margin-top: 8px; container-type: inline-size; }
 .first-steps-anchor[hidden] { display: none; }
 .first-steps {
-  position: absolute; left: .5rem; right: .5rem; bottom: .5rem;
   display: flex; align-items: center; gap: .5rem; padding: .25rem .25rem .25rem .7rem;
   border: 1px solid var(--line); border-radius: 12px;
   background: var(--panel); color: var(--text); box-shadow: 0 2px 10px rgba(0, 0, 0, .15); font-size: 13px;
 }
 .first-steps-lead { flex: none; font-weight: 600; }
-.first-steps-list { display: flex; gap: .3rem; flex: 1; min-width: 0; overflow-x: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: none; }
+.first-steps-list { display: flex; flex-wrap: wrap; gap: .3rem; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .first-steps-list li { flex: none; }
 .first-steps-list button { padding: .15rem .55rem; white-space: nowrap; border-radius: var(--pill); }
 .first-steps .is-short { display: none; }
-.first-steps-close { flex: none; padding: .2rem .45rem; border: 0; background: none; color: var(--muted); }
+.first-steps-close { flex: none; align-self: flex-start; padding: .2rem .45rem; border: 0; background: none; color: var(--muted); }
 @container (max-width: 640px) {
   .first-steps .is-long { display: none; }
   .first-steps .is-short { display: inline; }
@@ -578,6 +602,8 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
   .classfield #description { display: none; }
   .bar-status { display: none; }
   .bar-actions { margin-left: auto; }
+  /* File sits mid-bar here: its menu opens to the left, as Export's does */
+  #fileMenu { left: auto; right: 0; }
   body { height: 100%; }
   .stage { min-height: 0; }
   /* a phone is the device, and the canvas follows the editor: the bar over

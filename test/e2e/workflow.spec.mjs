@@ -390,11 +390,13 @@ test('the canvas zooms out, and a double-click still edits the control under the
   await page.locator('.ins-item[data-type="Button"]').click();
   const id = await selected(page);
   await page.locator('#zoom').selectOption('0.5');
-  await expect(page.locator('#preview')).toHaveCSS('zoom', '0.5');
+  // scaled from its top left corner, never by `zoom` (src/ui/device.js)
+  await expect(page.locator('#preview')).toHaveCSS('transform', 'matrix(0.5, 0, 0, 0.5, 0, 0)');
+  await expect(page.locator('#preview')).toHaveCSS('zoom', '1');
   await waitRendered(page);
   // where the button is on the editor's page: the frame's box, and the
-  // button's box in the frame, zoomed (Playwright's own boxes do not know
-  // the zoom of a frame)
+  // button's box in the frame, scaled (Playwright's own boxes do not know
+  // the scale of a frame)
   // (the frame is sandboxed: the button's box is asked inside it)
   const r = await page.locator('#preview').evaluate((f) => { const b = f.getBoundingClientRect(); return { left: b.left, top: b.top }; });
   const b = await page.frameLocator('#preview').locator(`[id$="--${id}"]`).first().evaluate((el) => {
@@ -408,7 +410,7 @@ test('the canvas zooms out, and a double-click still edits the control under the
   expect(Math.abs(field.y - at.y)).toBeLessThan(4);
   await page.keyboard.press('Escape');
   await page.locator('#zoom').selectOption('1');
-  await expect(page.locator('#preview')).not.toHaveCSS('zoom', '0.5');
+  await expect(page.locator('#preview')).toHaveCSS('transform', 'none');
 });
 
 test('? opens the help, with the keyboard shortcuts', async ({ designer: page }) => {
@@ -453,4 +455,114 @@ test('the outline marks controls that raise events, the code tab copies what it 
   await page.locator('[data-code="xml"]').click();
   await page.locator('#btnCopyCode').click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('<mvc:View');
+});
+
+test('the XML view tab shows the view, tags and values coloured', async ({ designer: page }) => {
+  await page.locator('[data-code="xml"]').click();
+  const code = page.locator('#code');
+  await expect(code).toContainText('<Page title="Customer">');
+  expect(await code.innerText()).not.toContain('="tag"');
+  expect(await code.innerText()).toBe(await page.evaluate(() => window.designer.toXml(window.designer.state.design)));
+  await expect(code.locator('.ln').nth(1).locator('.tag')).toHaveText('Page');
+  await expect(code.locator('.ln').nth(1).locator('.str')).toHaveText('="Customer"');
+});
+
+test('a problem with a fix keeps its text readable, the fix under it', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => { d.attributes.push({ name: 'nobody_binds_this_one', type: 'string', value: '' }); }));
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  const issue = page.locator('.issue', { hasText: 'nobody_binds_this_one' });
+  const text = await issue.locator('.itext').boundingBox();
+  const fix = await issue.locator('.fix').boundingBox();
+  expect(text.width).toBeGreaterThan(150);
+  // not over the text: beside it, or under it
+  expect(fix.x >= text.x + text.width || fix.y >= text.y + text.height).toBe(true);
+});
+
+test('an attribute name has the width of the Data tab', async ({ designer: page }) => {
+  await page.getByRole('tab', { name: 'Data' }).click();
+  for (const name of await page.locator('.attr-head .aname').all()) {
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), await name.inputValue()).toBe(true);
+  }
+  expect((await page.locator('.attr-head .aname').first().boundingBox()).width).toBeGreaterThan(150);
+});
+
+test('a link that was cut off says it is damaged, also one that is no base64', async ({ designer: page }) => {
+  const link = await page.evaluate(async () => {
+    const { designToLink } = await import('./src/ui/store.js');
+    return designToLink(window.designer.state.design);
+  });
+  const hash = link.slice(link.indexOf('#'));
+  for (const damaged of [hash.slice(0, -40), '#d=%%%', '#d=']) {
+    await page.evaluate((h) => { location.hash = h; }, damaged);
+    await expect(page.locator('#toast')).toContainText('The link is damaged');
+    await expect(page.locator('#toast')).not.toContainText('Failed to fetch');
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+    await page.locator('#toast .toast-close').click();
+  }
+  await page.evaluate((h) => { location.hash = h; }, hash);
+  await expect(page.locator('#toast')).toContainText('from the link');
+});
+
+test('Try shows no selection on the canvas, and no key edits one', async ({ designer: page }) => {
+  const button = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((id) => window.designer.select(id), button);
+  await expect(preview(page).locator('.dsg-sel')).toHaveCount(1);
+  await page.locator('[data-mode="interact"]').click();
+  await expect(preview(page).locator('.dsg-sel')).toHaveCount(0);
+  await expect(preview(page).locator('#dsg-tools')).toBeHidden();
+  await page.locator('#crumbs').click({ position: { x: 300, y: 8 } });
+  for (const key of ['Delete', 'Backspace', 'Control+d', 'Control+x', 'Control+ArrowUp']) await page.keyboard.press(key);
+  expect(await nodeIds(page, 'Button')).toHaveLength(2);
+  expect(await selected(page)).toBe(button);
+  await expect(page.locator('#statusText')).toContainText('switch to Edit');
+  // back in Edit the selection shows again, and Delete deletes it
+  await page.locator('[data-mode="design"]').click();
+  await expect(preview(page).locator('.dsg-sel')).toHaveCount(1);
+  await page.locator('#crumbs').click({ position: { x: 300, y: 8 } });
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await nodeIds(page, 'Button')).length).toBe(1);
+});
+
+test('a double-click on a field bound to an attribute edits the value it shows', async ({ designer: page }) => {
+  const input = (await nodeIds(page, 'Input'))[0];
+  await preview(page).locator(`[id$="--${input}"]`).first().dblclick();
+  const field = page.locator('.inline-edit');
+  await expect(field).toHaveValue('Jane Doe');
+  await expect(field).toHaveAttribute('aria-label', 'Value of name');
+  await field.fill('John Roe');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.designer.state.design.attributes.find((a) => a.name === 'name').value)).toBe('John Roe');
+  // the binding stays, no placeholder is written
+  const props = await page.evaluate((id) => {
+    const walk = (n) => { if (n.id === id) return n; for (const l of Object.values(n.aggs || {})) for (const c of l) { const r = walk(c); if (r) return r; } return null; };
+    return walk(window.designer.state.design.root).props;
+  }, input);
+  expect(props.value).toEqual({ m: 'b', v: 'name' });
+  expect(props.placeholder).toBeUndefined();
+  await expect(preview(page).locator(`[id$="--${input}"] input`).first()).toHaveValue('John Roe');
+  await expect(page.locator('#code')).toContainText('John Roe');
+});
+
+test('the UI5 of a link holds for that visit, and is not remembered', async ({ page, ui5 }) => {
+  await page.addInitScript(() => {
+    if (window.top !== window || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.clear();
+    localStorage.setItem('abap2ui5-designer:first-steps', 'closed');
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  await expect(page.locator('#preview')).toHaveAttribute('src', new RegExp(`ui5=${encodeURIComponent(ui5).replace(/[.%]/g, '\\$&')}`));
+  // the preferences are written (the view, the device) - without it
+  await page.locator('[data-view="canvas"]').click();
+  await page.locator('[data-device="390px"]').click();
+  const prefs = await page.evaluate(() => JSON.parse(localStorage.getItem('abap2ui5-designer:prefs')));
+  expect(prefs.view).toBe('canvas');
+  expect(prefs.ui5).toBe('');
+  // the next visit, without the link's parameter, is on the UI5 chosen
+  // in the field - none here: the latest (no UI5 is loaded for the look)
+  await page.route((url) => url.pathname.endsWith('/sap-ui-core.js'), (route) => route.abort());
+  await page.goto('/index.html');
+  await expect(page.locator('#preview')).toHaveAttribute('src', /^preview\.html\?theme=/);
+  await expect(page.locator('#ui5version')).toHaveValue('');
 });

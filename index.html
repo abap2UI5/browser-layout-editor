@@ -7,6 +7,51 @@
   <meta name="description" content="Lay out a UI5 view by drag and drop and get the abap2UI5 class that builds it - one ABAP class to pull with abapGit and build on.">
   <link rel="icon" href="logo.png">
   <link rel="stylesheet" href="styles.css">
+  <!-- Loaded ahead of time. The font: the file of the @font-face in
+       styles.css, with crossorigin as every font is fetched - without it,
+       it would be fetched twice. The modules: the whole import graph of
+       src/app.js, so the browser fetches them at once rather than level by
+       level as it finds the imports; test/index.test.mjs fails when the
+       list and the graph differ. -->
+  <link rel="preload" href="fonts/inter-roman-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="src/abap.js">
+  <link rel="modulepreload" href="src/app.js">
+  <link rel="modulepreload" href="src/catalog.js">
+  <link rel="modulepreload" href="src/clas.js">
+  <link rel="modulepreload" href="src/diff.js">
+  <link rel="modulepreload" href="src/family.js">
+  <link rel="modulepreload" href="src/handoff.js">
+  <link rel="modulepreload" href="src/model.js">
+  <link rel="modulepreload" href="src/patterns.js">
+  <link rel="modulepreload" href="src/starters.js">
+  <link rel="modulepreload" href="src/ui/actions.js">
+  <link rel="modulepreload" href="src/ui/appearance.js">
+  <link rel="modulepreload" href="src/ui/canvas-theme.js">
+  <link rel="modulepreload" href="src/ui/code.js">
+  <link rel="modulepreload" href="src/ui/context.js">
+  <link rel="modulepreload" href="src/ui/data.js">
+  <link rel="modulepreload" href="src/ui/device.js">
+  <link rel="modulepreload" href="src/ui/dom.js">
+  <link rel="modulepreload" href="src/ui/edit.js">
+  <link rel="modulepreload" href="src/ui/files.js">
+  <link rel="modulepreload" href="src/ui/first-steps.js">
+  <link rel="modulepreload" href="src/ui/inline.js">
+  <link rel="modulepreload" href="src/ui/insert.js">
+  <link rel="modulepreload" href="src/ui/inspector.js">
+  <link rel="modulepreload" href="src/ui/keys.js">
+  <link rel="modulepreload" href="src/ui/layers.js">
+  <link rel="modulepreload" href="src/ui/palette.js">
+  <link rel="modulepreload" href="src/ui/phone.js">
+  <link rel="modulepreload" href="src/ui/preview-url.js">
+  <link rel="modulepreload" href="src/ui/preview.js">
+  <link rel="modulepreload" href="src/ui/release.js">
+  <link rel="modulepreload" href="src/ui/store.js">
+  <link rel="modulepreload" href="src/ui/tools.js">
+  <link rel="modulepreload" href="src/ui/ui5field.js">
+  <link rel="modulepreload" href="src/vendor/linter/builders.mjs">
+  <link rel="modulepreload" href="src/vendor/linter/chain-write.mjs">
+  <link rel="modulepreload" href="src/xml.js">
+  <link rel="modulepreload" href="src/zip.js">
 </head>
 <body>
   <header class="appbar">
@@ -146,6 +191,9 @@
           <option value="0.75">75%</option>
           <option value="0.5">50%</option>
         </select>
+        <!-- a device wider than the canvas has room for is scaled down to
+             fit, and says so here (src/ui/device.js) -->
+        <span id="fitNote" class="fit-note" role="status" hidden></span>
         <select id="theme" aria-label="Theme of the canvas" title="The UI5 theme of the canvas - Auto follows the editor's appearance">
           <option value="auto">Auto (as the editor)</option>
           <option value="sap_horizon">Horizon</option>
@@ -205,6 +253,53 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input id="fileInput" type="file" accept=".json,.xml,.abap,application/json,text/xml,text/plain" hidden>
 
+  <!-- The canvas starts here, before the editor's modules are loaded: UI5
+       boots in the frame while they come. The address is the one
+       previewUrl( ) of src/ui/preview-url.js computes from the same
+       preferences, link and appearance (test/index.test.mjs holds the two
+       together); loadPreview( ) of src/ui/preview.js finds it in
+       window.dsgEarlyPreview, keeps the frame when it agrees and loads it
+       anew when not. A ?ui5= that is not a plain version or "local" needs
+       the allow-list for links (isLinkableUi5( ) in src/ui/store.js): the
+       modules decide, nothing starts here. Nothing is written here. -->
+  <script id="earlyPreview">
+    (function () {
+      try {
+        var read = function (key) { try { return localStorage.getItem(key); } catch (e) { return null; } };
+        var prefs = null;
+        try { prefs = JSON.parse(read('abap2ui5-designer:prefs') || '{}'); } catch (e) { prefs = null; }
+        if (!prefs || typeof prefs !== 'object') prefs = {};
+        var ui5 = prefs.ui5 ? String(prefs.ui5) : '';
+        var link = new URLSearchParams(location.search).get('ui5');
+        if (link !== null) {
+          if (!/^(\d+\.\d+(\.\d+)?|local(:[\w.-]+)?)?$/.test(link) || /\s/.test(link)) return;
+          ui5 = link;
+        }
+        var theme = prefs.theme || 'auto';
+        if (!prefs.themeAuto && theme === 'sap_horizon') theme = 'auto';
+        if (theme === 'auto') {
+          var appearance = read('abap2ui5:theme');
+          var dark = appearance === 'dark' || (appearance !== 'light' && typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
+          theme = dark ? 'sap_horizon_dark' : 'sap_horizon';
+        }
+        var q = new URLSearchParams();
+        if (ui5) q.set('ui5', ui5);
+        q.set('theme', theme);
+        var url = 'preview.html?' + q;
+        document.getElementById('preview').src = url;
+        window.dsgEarlyPreview = url;
+        // UI5 from the OpenUI5 CDN (the default, or a version): the
+        // connection is opened while preview.html is on its way
+        if (/^(\d+\.\d+(\.\d+)?)?$/.test(ui5)) {
+          var pre = document.createElement('link');
+          pre.rel = 'preconnect';
+          pre.href = 'https://sdk.openui5.org';
+          pre.crossOrigin = 'anonymous';
+          document.head.appendChild(pre);
+        }
+      } catch (e) { /* the modules start the canvas */ }
+    })();
+  </script>
   <script type="module" src="src/app.js"></script>
 </body>
 </html>

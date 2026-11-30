@@ -122,9 +122,12 @@ test('a stored Horizon - the old default - becomes Auto once, a theme picked oth
   await page.locator('#theme').selectOption('sap_horizon');
   await page.reload();
   await expect(page.locator('#theme')).toHaveValue('sap_horizon');
-  await page.evaluate(() => localStorage.setItem('abap2ui5-designer:prefs', JSON.stringify({ theme: 'sap_belize' })));
+  // (a theme every UI5 has: one the canvas's UI5 lacks goes back to Auto,
+  // test/e2e/desk.spec.mjs)
+  await page.evaluate(() => localStorage.setItem('abap2ui5-designer:prefs', JSON.stringify({ theme: 'sap_fiori_3_dark' })));
   await page.reload();
-  await expect(page.locator('#theme')).toHaveValue('sap_belize');
+  await waitRendered(page);
+  await expect(page.locator('#theme')).toHaveValue('sap_fiori_3_dark');
 });
 
 test('a first visit gets the hint strip: four steps that act, closed for good', async ({ page }) => {
@@ -138,6 +141,15 @@ test('a first visit gets the hint strip: four steps that act, closed for good', 
   const strip = page.locator('#first-steps');
   await expect(strip).toBeVisible();
   await expect(strip).toContainText('New here? Try:');
+  // under the canvas, not over the view's footer; no chip under the ✕
+  const edge = (sel) => page.locator(sel).evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
+  expect((await edge('#deviceFrame')).bottom).toBeLessThanOrEqual((await edge('#first-steps')).top);
+  const close = await edge('.first-steps-close');
+  for (const step of ['controls', 'try', 'template', 'export']) {
+    const chip = await edge(`#first-steps [data-step="${step}"]`);
+    expect(chip.right, step).toBeLessThanOrEqual(close.left);
+    await expect(strip.locator(`[data-step="${step}"]`)).toBeVisible();
+  }
 
   await strip.locator('[data-step="try"]').click();
   await expect(page.locator('[data-mode="interact"]')).toHaveClass(/active/);
