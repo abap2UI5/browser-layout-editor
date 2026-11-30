@@ -2,7 +2,7 @@
 // the breadcrumbs below the canvas.
 import { getControl } from '../catalog.js';
 import { canHaveChildren, aggNames, findNode, walk } from '../model.js';
-import { state, select, ancestors } from './store.js';
+import { state, select, ancestors, tryMode } from './store.js';
 import { $, h, displayType, nodeLabel } from './dom.js';
 import { handleDrop } from './edit.js';
 import { openContextMenu } from './context.js';
@@ -45,7 +45,8 @@ export function renderLayers() {
       'aria-expanded': kids ? String(!collapsed) : null,
       'aria-level': String(depth + 1),
       style: `padding-left:${4 + depth * 14}px`,
-      draggable: isRoot ? null : 'true',
+      // nothing is moved in Try (changesDesign( ) in store.js)
+      draggable: isRoot || tryMode() ? null : 'true',
       'data-id': node.id,
       // Ctrl or Shift: the control joins the selection, or leaves it
       onclick: (e) => { e.stopPropagation(); select(node.id, { extend: e.ctrlKey || e.metaKey || e.shiftKey }); },

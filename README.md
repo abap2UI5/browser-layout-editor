@@ -181,11 +181,12 @@ Also in the editor:
   card.
 - **Try** mode lists the events the view raised, with what the user
   had changed in the model by then - what `on_event` would read. The
-  canvas shows no selection there, and nothing edits one: delete,
-  duplicate, cut, paste, move and wrap are refused whoever asks (the keys,
-  the canvas), with a line in the bar; the context menu shows them
-  disabled, and the command palette offers *Switch to Edit* in their
-  place.
+  design is read-only there: the properties, the controls and the Data
+  tab say so and take no input, the class name, undo and redo and the
+  File menu's New, Open, Import and Drafts are disabled, the outline
+  drags nothing, and whatever else asks - a key, the canvas, the context
+  menu - is refused with a line in the bar. The command palette offers
+  *Switch to Edit*. The view itself takes input as its user would.
 - The editor itself is light, dark or as the system (◐, the last button of
   the bar, with ⛶ for full screen before it). The choice is one for all
   four abap2UI5 tools - set it in the playground and the editor follows;

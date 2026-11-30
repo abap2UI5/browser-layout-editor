@@ -10,25 +10,17 @@
 // command palette, the context menu - asks `tryMode( )` and offers them
 // not.
 import { findNode, isAncestor, removeNode, duplicateNode, shiftNode, wrapNodes } from '../model.js';
-import { state, commit, select, selectMany, selectedIds } from './store.js';
-import { toast, setStatus, displayType } from './dom.js';
+import { state, commit, select, selectMany, selectedIds, TRY_HINT, tryMode, changesDesign } from './store.js';
+import { toast, displayType } from './dom.js';
 
 // the controls a container can wrap a selection in
 export const WRAPPERS = ['VBox', 'HBox', 'FlexBox', 'Panel'];
 
-export const TRY_HINT = 'Try uses the view - switch to Edit to change the design';
-
-export function tryMode() {
-  return state.mode === 'interact';
-}
-
-// may the selection be edited now? In Try it may not, and the status says
-// so - the one line every route gets
-export function editsSelection() {
-  if (!tryMode()) return true;
-  setStatus(TRY_HINT);
-  return false;
-}
+// Try changes no design at all - decided in the store (changesDesign( )),
+// where the design is written; asked here first as well, so an edit is
+// refused before it has computed anything
+export { TRY_HINT, tryMode };
+export const editsSelection = changesDesign;
 
 // the selected controls without those inside another selected one: what
 // happens to a control happens to its children anyway

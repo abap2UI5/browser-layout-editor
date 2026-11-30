@@ -71,12 +71,16 @@ test('the bar is one row from 1281px up, with room for the status, and wraps fro
   await page.evaluate(() => window.designer.commit((d) => { d.description = 'Customer form, saved'; }));
   const status = page.locator('#statusText');
   await expect(status).toHaveText('saved in this browser');
-  for (let width = 1281; width <= 1341; width += 10) {
+  for (let width = 1281; width <= 1441; width += 20) {
     await page.setViewportSize({ width, height: 900 });
     expect((await box(page, '.appbar')).height, `${width}px`).toBeLessThan(60);
     // the short line is read in full, and nothing is pushed off the page
     expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}px`).toBe(true);
     expect((await box(page, '#barStatus')).width, `${width}px`).toBeGreaterThanOrEqual(120);
+    // and with room to spare: 14px were all there was at 1281px on the
+    // machine this was written on, and the CI runner's fonts used them up
+    const needs = await status.evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; });
+    expect((await box(page, '#barStatus')).width - needs, `${width}px`).toBeGreaterThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBe(width);
     expect((await box(page, '#btnTheme')).right, `${width}px`).toBeLessThanOrEqual(width);
   }

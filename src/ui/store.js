@@ -218,6 +218,25 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushPersist(); });
 }
 
+// Try is for using the view as its user would: nothing changes the design
+// there. Decided here, at the four places the design is written - commit( ),
+// replaceDesign( ), undo( ) and redo( ) - so every route into them, the
+// inspector, the outline, the palette, the Data tab, the File menu, the keys,
+// is refused the same way and with the same line in the status. The panels
+// are made inert in Try as well (app.js), so nobody types into a field that
+// then refuses; this is the net under that. What the app in the canvas
+// changes - a value typed into a bound field - is the app's model, lives in
+// the canvas and never reaches the design.
+export const TRY_HINT = 'Try uses the view - switch to Edit to change the design';
+export function tryMode() {
+  return state.mode === 'interact';
+}
+export function changesDesign() {
+  if (!tryMode()) return true;
+  setStatus(TRY_HINT);
+  return false;
+}
+
 // an undo step: the design and what was selected in it
 const step = () => ({ json: snapshot(), selected: state.selected });
 
@@ -231,6 +250,7 @@ function pruneSelection() {
 // the id to select next. Typing into one field merges into one undo step
 // (`mergeKey`) and keeps the focus where it is (`keepFocus`).
 export function commit(fn, opts = {}) {
+  if (!changesDesign()) return;
   const before = snapshot();
   const selectedBefore = state.selected;
   let next;
@@ -277,12 +297,14 @@ function restore(entry) {
 }
 
 export function undo() {
+  if (!changesDesign()) return;
   if (!state.undo.length) return;
   state.redo.push(step());
   restore(state.undo.pop());
 }
 
 export function redo() {
+  if (!changesDesign()) return;
   if (!state.redo.length) return;
   state.undo.push(step());
   restore(state.redo.pop());
@@ -303,6 +325,7 @@ function rememberRecent(d) {
 }
 
 export function replaceDesign(d) {
+  if (!changesDesign()) return;
   rememberRecent(state.design);
   state.undo.push(step());
   state.redo = [];

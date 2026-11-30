@@ -544,18 +544,32 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
   .appbar button.cmd .cmd-text { display: none; }
   .cmd-icon { display: block; }
   .appbar .classfield #className { width: 160px; }
-  /* and the status keeps room for a short line ("saved in this browser"):
-     a bar too narrow for that wraps its right end, as it does anyway
-     below 1280px, rather than squeeze the status to nothing */
-  .bar-status { min-width: 120px; }
+}
+/* The status keeps room for a short line ("saved in this browser"), as
+   wide as this browser's font writes it - 120px were a pixel short of it
+   on another machine: its least width is its text's, up to the 11.5em it
+   is given here (a flex item's automatic minimum is the smaller of the
+   two; the short line is 10.1em in Inter). A longer line gives way with
+   the ellipsis; a bar too narrow for the short one wraps its right end,
+   as it does anyway below 1280px, rather than squeeze the status to
+   nothing. */
+@media (min-width: 821px) {
+  .bar-status { width: 11.5em; min-width: auto; }
 }
 @media (min-width: 821px) and (max-width: 1400px) {
   .appbar .classfield #description { flex-basis: 100px; width: 100px; }
 }
 /* Just above 1280px that minimum cost the bar its one row (it wrapped up
-   to about 1302px): there the class name, the description and the gaps
-   give the last pixels, and the bar wraps from 1280px down, as before. */
-@media (min-width: 1281px) and (max-width: 1340px) {
+   to about 1302px). Up to 1440px the palette is its icon alone, as on a
+   phone (its key is in the title and in the help), and up to 1400px the
+   class name, the description and the gaps give pixels too: room for the
+   short status line also where the fonts run wider than here - some 80px
+   to spare from 1281px on. The bar wraps from 1280px down, as before. */
+@media (min-width: 1281px) and (max-width: 1440px) {
+  .appbar button.cmd { width: var(--bar-h); padding: 0; justify-content: center; }
+  .appbar button.cmd kbd { display: none; }
+}
+@media (min-width: 1281px) and (max-width: 1400px) {
   .appbar { gap: 10px; }
   .appbar .classfield #className { width: 140px; }
   .appbar .classfield #description { flex-basis: 90px; width: 90px; }
@@ -646,3 +660,21 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
   .workspace[data-pane="code"] .stage-bar,
   .workspace[data-pane="code"] .crumbs { display: none; }
 }
+
+/* Try: the design is read-only (changesDesign( ) in src/ui/store.js). The
+   panels that edit it are inert there (app.js, reflectMode( )) and say so
+   at their top; the line is the panel's own pseudo-element, so it survives
+   every re-render of what is inside. */
+body.is-try #inspector > *, body.is-try #panel-insert > *, body.is-try #dataPanel > * { opacity: .5; }
+body.is-try #inspector::before, body.is-try #panel-insert::before, body.is-try #dataPanel::before {
+  content: 'Read-only while you try the view - press Edit to change the design';
+  display: block;
+  margin: 10px 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft, rgba(208, 60, 74, .08));
+  color: var(--text, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+}
+body.is-try .classfield :is(input, select) { opacity: .55; }

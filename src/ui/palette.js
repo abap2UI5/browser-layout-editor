@@ -21,18 +21,20 @@ import { WRAPPERS, tryMode, deleteSelection, duplicateSelection, moveSelection, 
 function commands() {
   const list = [];
   const sel = findNode(state.design.root, state.selected);
-  for (const p of PATTERNS) list.push({ kind: 'block', title: p.title, detail: p.text, run: () => insertPattern(p.id, state.selected) });
-  for (const t of Object.keys(CONTROLS)) list.push({ kind: 'insert', title: displayType(t), detail: DESCRIPTIONS[t], run: () => addControl(t) });
+  // Try changes no design (changesDesign( ) in src/ui/store.js): what would
+  // is not offered there - the way back to Edit is, under the words one
+  // would look for
+  const noEdit = tryMode();
+  if (!noEdit) {
+    for (const p of PATTERNS) list.push({ kind: 'block', title: p.title, detail: p.text, run: () => insertPattern(p.id, state.selected) });
+    for (const t of Object.keys(CONTROLS)) list.push({ kind: 'insert', title: displayType(t), detail: DESCRIPTIONS[t], run: () => addControl(t) });
+  }
   walk(state.design.root, (n) => {
     if (n.id !== 'root') list.push({ kind: 'go to', title: displayType(n.type), detail: nodeLabel(n), run: () => select(n.id) });
     return true;
   });
   const action = (title, run, detail) => list.push({ kind: 'action', title, detail, run });
-  // Try uses the view: what edits the selection is not offered there
-  // (src/ui/actions.js refuses it anyway) - the way back to Edit is, under
-  // the words one would look for
-  const noEdit = tryMode();
-  if (noEdit) action('Switch to Edit', () => $('[data-mode="design"]').click(), 'Try uses the view - delete, duplicate, cut, paste, move and wrap the selection are in Edit');
+  if (noEdit) action('Switch to Edit', () => $('[data-mode="design"]').click(), 'Try uses the view - insert, delete, duplicate, cut, paste, move, wrap, undo and the File menu\'s New, Open and Import are in Edit');
   action('Show design and code', () => setView('split'));
   // the Export menu, entry for entry (EXPORT_ENTRIES in src/family.js)
   action(EXPORT_ENTRIES.zip, exportZip, 'Export');
@@ -45,19 +47,19 @@ function commands() {
   for (const a of APPEARANCES) action(`Appearance: ${APPEARANCE_NAME[a]}`, () => setAppearance(a), 'the editor, and the canvas on Auto');
   if (document.fullscreenEnabled) action('Full screen', toggleFullscreen, 'on and off');
   if (onPhone()) for (const p of PANES) action(`Show ${p.name}`, () => showPane(p.id), 'the pane on screen');
-  action('New from template', newDialog);
-  action('Import UI5 XML view', importDialog);
+  if (!noEdit) action('New from template', newDialog);
+  if (!noEdit) action('Import UI5 XML view', importDialog);
   action('Save design (.json)', saveDesign);
   action('Save as draft', saveToBrowser, 'Ctrl+S - in this browser, under its class name');
-  action('Open design, view or class', () => openFile('.json,.xml,.abap'));
-  action('Drafts', recentDialog, 'kept in this browser, and recent');
-  action('Insert any UI5 control by class name', insertByNameDialog, 'e.g. sap.m.Wizard');
+  if (!noEdit) action('Open design, view or class', () => openFile('.json,.xml,.abap'));
+  if (!noEdit) action('Drafts', recentDialog, 'kept in this browser, and recent');
+  if (!noEdit) action('Insert any UI5 control by class name', insertByNameDialog, 'e.g. sap.m.Wizard');
   action('Show design only', () => setView('canvas'));
   action('Show code only', () => setView('code'));
   if (!noEdit) action('Paste', pasteSelection, 'Ctrl+V');
   action('Help', helpDialog, `${KEYS.help} - what the editor does, and its keyboard shortcuts`);
-  action('Undo', undo, 'Ctrl+Z');
-  action('Redo', redo, 'Ctrl+Shift+Z');
+  if (!noEdit) action('Undo', undo, 'Ctrl+Z');
+  if (!noEdit) action('Redo', redo, 'Ctrl+Shift+Z');
   if (sel && sel.parent) {
     const n = selectedIds().length;
     const what = n > 1 ? `${n} selected controls` : 'selection';
