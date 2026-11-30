@@ -18,8 +18,10 @@ function highlightAbapLine(line) {
   return parts.map((p, i) => (i % 2 ? `<span class="str">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
 }
 
-function highlightXmlLine(line) {
-  return esc(line).replace(/(&lt;\/?)([\w:.]+)/g, '$1<span class="tag">$2</span>').replace(/(="[^"]*")/g, '<span class="str">$1</span>');
+// one pass: a second replace would find `="tag"` in the span the first
+// one wrote, and colour the markup instead of the view
+export function highlightXmlLine(line) {
+  return esc(line).replace(/(&lt;\/?)([\w:.]+)|(="[^"]*")/g, (m, open, name, value) => (value ? `<span class="str">${value}</span>` : `${open}<span class="tag">${name}</span>`));
 }
 
 let codeCache = { key: null };

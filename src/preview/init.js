@@ -109,12 +109,14 @@ sap.ui.define([
 
   function highlight(scroll) {
     markEmpty();
-    var el = domOf(selected);
+    // Try shows the view as a user has it: no selection on it
+    var design = mode === 'design';
+    var el = design ? domOf(selected) : null;
     mark('dsg-sel', el);
     // the rest of a selection of several controls
     var old = document.querySelectorAll('.dsg-also');
     for (var i = 0; i < old.length; i++) old[i].classList.remove('dsg-also');
-    for (var j = 0; j < also.length; j++) {
+    for (var j = 0; design && j < also.length; j++) {
       var a = domOf(also[j]);
       if (a) a.classList.add('dsg-also');
     }
@@ -344,8 +346,7 @@ sap.ui.define([
     } else if (msg.type === 'mode') {
       mode = msg.mode;
       mark('dsg-hover', null);
-      markEmpty();
-      placeTools();
+      highlight(false);
     }
   });
 
@@ -496,5 +497,17 @@ sap.ui.define([
     if (next && next !== core.getConfiguration().getTheme()) core.applyTheme(next);
   });
 
-  post({ type: 'ready', version: sap.ui.version });
+  // `theme`: the one UI5 runs - its default, when it does not have the one
+  // asked for (Belize on a newer release)
+  function ready() {
+    post({ type: 'ready', version: sap.ui.version, theme: core.getConfiguration().getTheme() });
+  }
+  // the editor may have started this frame before it listened (index.html):
+  // it says hello once it does, and hears `ready` again
+  window.addEventListener('message', function (e) {
+    var msg = e.data || {};
+    if (msg.target !== 'dsg-preview' || msg.type !== 'hello' || e.source !== window.parent) return;
+    ready();
+  });
+  ready();
 });

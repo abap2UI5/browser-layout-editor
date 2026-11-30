@@ -4,10 +4,10 @@
 // abap2UI5/browser-playground), with the same heading (FIRST_STEPS) and
 // the same look.
 //
-// It hangs off the bottom of the canvas pane and is drawn over the
-// canvas, so it never moves the view under the reader's eye. Not on a
-// design that came from a link or an opened class: whoever sent it had
-// something to show, not a tour.
+// It sits under the canvas, in the canvas pane, with room of its own: it
+// never lies over the view (its footer is where the strip would be). Not
+// on a design that came from a link or an opened class: whoever sent it
+// had something to show, not a tour.
 import { FIRST_STEPS } from '../family.js';
 import { $, h } from './dom.js';
 

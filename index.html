@@ -146,6 +146,9 @@
           <option value="0.75">75%</option>
           <option value="0.5">50%</option>
         </select>
+        <!-- a device wider than the canvas has room for is scaled down to
+             fit, and says so here (src/ui/device.js) -->
+        <span id="fitNote" class="fit-note" role="status" hidden></span>
         <select id="theme" aria-label="Theme of the canvas" title="The UI5 theme of the canvas - Auto follows the editor's appearance">
           <option value="auto">Auto (as the editor)</option>
           <option value="sap_horizon">Horizon</option>

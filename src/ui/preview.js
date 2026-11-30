@@ -3,36 +3,32 @@
 import { previewModel, walk, typeFor, canHaveChildren } from '../model.js';
 import { toXml, namespaceUri } from '../xml.js';
 import { getControl, registerControl, runtimeDef, parseClassName, splitType } from '../catalog.js';
-import { state, select, labelOfSelection, emitChange } from './store.js';
+import { state, select, labelOfSelection, emitChange, canvasUi5 } from './store.js';
 import { $, h } from './dom.js';
 import { handleDrop } from './edit.js';
 import { onKey } from './keys.js';
 import { deleteSelection, duplicateSelection, moveSelection, selectParent } from './actions.js';
 import { openContextMenu, closeContextMenu } from './context.js';
 import { openInlineEdit, closeInlineEdit } from './inline.js';
-import { canvasTheme } from './canvas-theme.js';
+import { previewUrl } from './preview-url.js';
+import { canvasScale } from './device.js';
+import { minorOf } from './ui5field.js';
 
 
 let previewTimer = null;
 
-function previewUrl() {
-  const q = new URLSearchParams();
-  if (state.prefs.ui5) q.set('ui5', state.prefs.ui5);
-  q.set('theme', canvasTheme());
-  return `preview.html?${q}`;
-}
-
 // a point of the canvas frame (its own CSS pixels) on the editor's page:
-// the frame may be zoomed out
+// the frame may be scaled down - zoomed out, or a device wider than the
+// pane (src/ui/device.js)
 export function frameToPage(x, y) {
   const r = $('#preview').getBoundingClientRect();
-  const z = Number(state.prefs.zoom) || 1;
+  const z = canvasScale();
   return { x: r.left + x * z, y: r.top + y * z, z };
 }
 // and back: a point of the editor's page in the frame's CSS pixels
 function pageToFrame(x, y) {
   const r = $('#preview').getBoundingClientRect();
-  const z = Number(state.prefs.zoom) || 1;
+  const z = canvasScale();
   return { x: (x - r.left) / z, y: (y - r.top) / z };
 }
 
@@ -79,8 +75,46 @@ export function loadPreview() {
   // another UI5 may have other defaults; what the old one was asked is gone
   defaultsOf.clear();
   asking.clear();
-  previewStatus(`Loading UI5${state.prefs.ui5 ? ` ${state.prefs.ui5}` : ''}…`);
-  $('#preview').src = previewUrl();
+  previewStatus(`Loading UI5${canvasUi5() ? ` ${canvasUi5()}` : ''}…`);
+  ui5FieldError('');
+  const url = previewUrl();
+  const f = $('#preview');
+  // The canvas was started by index.html, before this module was there,
+  // with this very URL: it is not loaded again. What it posted meanwhile
+  // found nobody listening, so it is asked to say it again - `ready`, or
+  // that UI5 did not load. (Not there yet, it answers nothing, and says
+  // `ready` on its own once it is.)
+  const early = window.dsgEarlyPreview;
+  window.dsgEarlyPreview = null;
+  if (early === url && f.contentWindow) {
+    f.contentWindow.postMessage({ target: 'dsg-preview', type: 'hello' }, '*');
+    return;
+  }
+  f.src = url;
+}
+
+// the UI5 field says that its UI5 did not load, until one does
+let ui5FieldTitle = null;
+function ui5FieldError(text) {
+  const el = $('#ui5version');
+  if (!el) return;
+  if (ui5FieldTitle === null) ui5FieldTitle = el.title;
+  el.classList.toggle('invalid', !!text);
+  if (text) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  el.title = text ? `${text}\n${ui5FieldTitle}` : ui5FieldTitle;
+}
+
+// `fn(picked, shown, version)`: the theme picked for the canvas is not in
+// its UI5, which shows `shown` instead
+let themeFallback = null;
+export function onThemeFallback(fn) { themeFallback = fn; }
+function checkTheme(msg) {
+  const picked = state.prefs.theme;
+  if (!msg.theme || !picked || picked === 'auto') return;
+  // Horizon on a UI5 before 1.102 is Quartz, by design (preview.html)
+  const minor = minorOf(msg.version);
+  const expected = minor !== null && minor < 102 ? picked.replace(/^sap_horizon/, 'sap_fiori_3') : picked;
+  if (msg.theme !== expected && themeFallback) themeFallback(picked, msg.theme, msg.version);
 }
 
 // the line over the canvas: what UI5 is doing, or what went wrong -
@@ -229,14 +263,18 @@ window.addEventListener('message', (e) => {
   if (msg.source !== 'dsg-preview' || e.source !== $('#preview').contentWindow) return;
   const count = () => { document.body.dataset.renders = String(Number(document.body.dataset.renders || 0) + 1); };
   if (msg.type === 'ready') {
+    // said twice when the canvas was started early and asked again
+    if (state.previewReady) return;
     state.previewReady = true;
     previewStatus('');
+    ui5FieldError('');
     $('#ui5version').placeholder = `latest - ${msg.version}`;
     $('#ui5version').dataset.running = msg.version;
     sendPreview(true);
     describeUnknown();
     // the properties shown before UI5 was there learn their defaults
     emitChange();
+    checkTheme(msg);
   } else if (msg.type === 'described') {
     const d = describing.get(msg.key);
     if (!d) return;
@@ -274,7 +312,8 @@ window.addEventListener('message', (e) => {
     onKey({ key: msg.key, ctrlKey: msg.ctrl, metaKey: false, shiftKey: msg.shift, altKey: msg.alt, preventDefault() {}, target: document.body });
   } else if (msg.type === 'error') {
     document.body.dataset.previewError = msg.message;
-    previewStatus(msg.boot ? 'UI5 did not load - see the canvas' : msg.runtime ? `The view failed at runtime: ${msg.message}` : msg.message, 'error', true);
+    if (msg.boot) ui5FieldError(canvasUi5() ? `UI5 ${canvasUi5()} did not load - is there such a version, is the URL right?` : 'UI5 did not load from the OpenUI5 CDN');
+    previewStatus(msg.boot ? (canvasUi5() ? `UI5 ${canvasUi5()} did not load - check the UI5 field` : 'UI5 did not load - is sdk.openui5.org in reach?') : msg.runtime ? `The view failed at runtime: ${msg.message}` : msg.message, 'error', true);
     count();
   } else if (msg.type === 'ui5log') {
     // UI5's own error: the view may show, but not as meant

@@ -5,7 +5,7 @@ import { copySelection, pasteSelection } from './edit.js';
 import { saveToBrowser } from './files.js';
 import { deleteSelection, duplicateSelection, moveSelection, selectParent } from './actions.js';
 import { openContextMenuAtSelection } from './context.js';
-import { h, dialog } from './dom.js';
+import { h, dialog, setStatus } from './dom.js';
 import { HELP, KEYS } from '../family.js';
 
 // every shortcut, for the help ? opens - the one place they are listed
@@ -63,6 +63,13 @@ export function onKey(e) {
   if (typing) return;
   if (e.key === '?' && !ctrl) { e.preventDefault(); helpDialog(); return; }
   const any = selectedIds().length > 0;
+  // Try uses the view: the canvas shows no selection there, so nothing
+  // edits one - a Delete would take a control nobody sees marked
+  if (state.mode === 'interact') {
+    const edit = ((e.key === 'Delete' || e.key === 'Backspace') && any) || (ctrl && /^[xXvVdD]$/.test(e.key))
+      || (ctrl && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && any) || ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && any);
+    if (edit) { e.preventDefault(); setStatus('Try uses the view - switch to Edit to change the design'); return; }
+  }
   if (ctrl && !e.shiftKey && (e.key === 'c' || e.key === 'C') && any && !getSelection().toString()) { e.preventDefault(); copySelection(false); return; }
   if (ctrl && (e.key === 'x' || e.key === 'X') && any) { e.preventDefault(); copySelection(true); return; }
   if (ctrl && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); pasteSelection(); return; }

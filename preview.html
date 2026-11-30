@@ -16,7 +16,7 @@
     .dsg-drop-before { box-shadow: 0 -3px 0 0 #d03c4a !important; }
     .dsg-drop-after { box-shadow: 0 3px 0 0 #d03c4a !important; }
     #dsg-error { display: none; position: fixed; inset: auto 12px 12px 12px; padding: 10px 12px; background: #fff4f4; color: #8f1d1d;
-      border: 1px solid #e4a3a3; border-radius: 6px; font: 13px/1.4 system-ui, sans-serif; white-space: pre-wrap; z-index: 99999; }
+      border: 1px solid #e4a3a3; border-radius: 6px; font: 13px/1.4 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60%; overflow: auto; z-index: 99999; }
     #dsg-tools { position: fixed; z-index: 99998; display: none; align-items: center; gap: 1px; padding: 2px; border-radius: 7px;
       background: #d03c4a; color: #fff; font: 12px/1 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
     #dsg-tools span { padding: 0 6px 0 5px; font-weight: 600; white-space: nowrap; }
@@ -62,8 +62,22 @@
       // switches once UI5 says which it is)
       var minor = /^1\.(\d+)(?:\.|$)/.exec(v) || (local && local[1] && /^1\.?(\d+)/.exec(local[1])) || (own && /\b1\.(\d+)\.\d+\b/.exec(v));
       if (minor && Number(minor[1]) < 102) theme = theme === 'sap_horizon' ? 'sap_fiori_3' : theme === 'sap_horizon_dark' ? 'sap_fiori_3_dark' : theme;
-      document.write('<script id="sap-ui-bootstrap" src="' + src + '" data-sap-ui-theme="' + theme.replace(/[^\w]/g, '') +
-        '" data-sap-ui-libs="sap.m" data-sap-ui-compatVersion="edge" data-sap-ui-async="true" data-sap-ui-oninit="module:designer/init"' +
+      // UI5 that does not load - no such version, a wrong URL, the CDN out
+      // of reach - is said at once (the script's error), to the editor and
+      // on the canvas; the body's script shows it and keeps a timer for a
+      // UI5 that loads and never starts
+      window.dsgBoot = { src: src, error: '', show: null };
+      window.dsgBootFailed = function (text) {
+        var boot = window.dsgBoot;
+        if (boot.error) return;
+        boot.error = text || 'UI5 did not load from ' + src;
+        if (boot.show) boot.show();
+        window.parent.postMessage({ source: 'dsg-preview', type: 'error', message: boot.error, boot: true }, '*');
+      };
+      // sap.m with the two libraries nearly every view uses, loaded together
+      // rather than one after the other when the first view asks for them
+      document.write('<script id="sap-ui-bootstrap" src="' + src + '" onerror="dsgBootFailed()" data-sap-ui-theme="' + theme.replace(/[^\w]/g, '') +
+        '" data-sap-ui-libs="sap.m,sap.ui.layout,sap.ui.unified" data-sap-ui-compatVersion="edge" data-sap-ui-async="true" data-sap-ui-oninit="module:designer/init"' +
         ' data-sap-ui-resourceroots=\'{"designer": "./src/preview"}\'><\/script>');
     })();
   </script>
@@ -71,16 +85,34 @@
 <body class="sapUiBody">
   <div id="dsg-loading">Loading UI5…</div>
   <script>
-    // UI5 that has not booted after a while: say so, instead of a spinner
-    // for ever - the CDN may be out of reach (see ?ui5=local in the README)
-    setTimeout(function () {
-      var el = document.getElementById('dsg-loading');
-      if (!el || !el.parentNode) return;
-      el.innerHTML = '<div style="max-width:28rem;text-align:center;line-height:1.5"><b>UI5 is not loading.</b><br>' +
-        'The canvas loads OpenUI5 from sdk.openui5.org. Without access to it, point it at a UI5 of your own (README: <code>?ui5=</code>), ' +
-        'or check the version or URL in the toolbar.</div>';
-      window.parent.postMessage({ source: 'dsg-preview', type: 'error', message: 'UI5 did not load', boot: true }, '*');
-    }, 25000);
+    // UI5 that did not load, or has not booted after a while: say so,
+    // instead of a spinner for ever - no such version, a wrong URL, or
+    // the CDN out of reach (see ?ui5=local in the README)
+    (function () {
+      var boot = window.dsgBoot;
+      boot.show = function () {
+        var el = document.getElementById('dsg-loading');
+        if (!el || !el.parentNode) return;
+        el.innerHTML = '<div style="max-width:28rem;padding:0 1rem;text-align:center;line-height:1.5;overflow-wrap:anywhere"><b>UI5 is not loading.</b><br>' +
+          '<span id="dsg-boot-src"></span><br>Check the version or URL in the UI5 field of the toolbar. ' +
+          'Without access to sdk.openui5.org, point the canvas at a UI5 of your own (README: <code>?ui5=</code>).</div>';
+        document.getElementById('dsg-boot-src').textContent = boot.error;
+      };
+      // the script failed before the body was there
+      if (boot.error) boot.show();
+      setTimeout(function () {
+        var el = document.getElementById('dsg-loading');
+        if (el && el.parentNode) window.dsgBootFailed('UI5 did not start within 25 seconds (' + boot.src + ')');
+      }, 25000);
+      // the editor started this frame before it listened (index.html) and
+      // asks what it missed: the failure is said again (`ready` is
+      // src/preview/init.js's to say)
+      window.addEventListener('message', function (e) {
+        var msg = e.data || {};
+        if (msg.target !== 'dsg-preview' || msg.type !== 'hello' || e.source !== window.parent || !boot.error) return;
+        window.parent.postMessage({ source: 'dsg-preview', type: 'error', message: boot.error, boot: true }, '*');
+      });
+    })();
   </script>
   <div id="content"></div>
   <div id="dsg-error"></div>

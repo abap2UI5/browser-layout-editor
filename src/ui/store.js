@@ -104,8 +104,12 @@ export function loadPrefs() {
   // ?ui5=<version|local> overrides the stored version, for links and tests
   // - but a UI5 on a host of its own only when the user typed it into
   // the UI5 field: its scripts run on this origin, a link is anybody's
+  // It holds for this visit (state.linkUi5, canvasUi5( )) and is never
+  // written to the preferences: a link somebody sent must not change the
+  // UI5 of every later visit.
   const q = new URLSearchParams(location.search).get('ui5');
-  if (q !== null && isLinkableUi5(q)) state.prefs.ui5 = q;
+  delete state.linkUi5;
+  if (q !== null && isLinkableUi5(q)) state.linkUi5 = q;
   else if (q !== null) state.refusedUi5 = q;
   // ?playground=<base url> sets where Export -> Open in goes - for this
   // visit only, and only to a host of the family (isLinkablePlayground( )):
@@ -117,6 +121,12 @@ export function loadPrefs() {
   if (pg !== null && isLinkablePlayground(pg)) state.playground = new URL(pg, location.href).href;
   else if (pg !== null) state.refusedPlayground = pg;
   state.view = state.prefs.view || 'split';
+}
+
+// the UI5 the canvas runs on: the link's for this visit, else the one
+// chosen in the UI5 field ('' is the latest from the CDN)
+export function canvasUi5() {
+  return (typeof state.linkUi5 === 'string' ? state.linkUi5 : state.prefs.ui5) || '';
 }
 
 export function savePrefs() {
@@ -142,13 +152,22 @@ export async function designToLink(d) {
   return `${location.origin}${location.pathname}#d=${toBase64Url(new Uint8Array(packed))}`;
 }
 
+// null when the fragment is no design link at all; a design link that
+// does not unpack - cut off on its way, or changed - fails with what to
+// tell the user, never with the browser's own "Failed to fetch"
+export const DAMAGED_LINK = 'The link is damaged: it was cut off or changed on its way, and holds no design. Ask for the link again.';
 export async function designFromLink(hash) {
-  const m = /^#d=([A-Za-z0-9_-]+)$/.exec(hash || '');
-  if (!m) return null;
-  const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
-  const bytes = Uint8Array.from(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
-  const json = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-  return normalizeDesign(JSON.parse(json));
+  if (!/^#d=/.test(hash || '')) return null;
+  const m = /^#d=([A-Za-z0-9_-]+)$/.exec(hash);
+  if (!m) throw new Error(DAMAGED_LINK);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+    const json = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    return normalizeDesign(JSON.parse(json));
+  } catch {
+    throw new Error(DAMAGED_LINK);
+  }
 }
 
 // the design as text, kept per revision: a commit needs the text of the
