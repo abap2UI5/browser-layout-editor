@@ -104,14 +104,24 @@ The product is the generated class. It must:
   selected control; the keys, the command palette, the canvas toolbar and
   the context menu (`src/ui/context.js`) call it. A question to the user goes through `choose( )` in
   `src/ui/dom.js`, never the browser's `confirm( )`.
-- Try edits no selection (the canvas shows none there), and that is
-  decided where the edits are written, never per caller: every edit of
-  `src/ui/actions.js` starts with `editsSelection( )`, which refuses in
-  Try and says so in the status; the clipboard's cut, paste and paste
-  properties (`src/ui/edit.js`) ask it too. Who offers the edits asks
-  `tryMode( )`: the context menu disables them, the command palette
-  leaves them out. A new edit on the selection goes into `actions.js`
-  (`test/actions.test.mjs` holds each one there to the guard).
+- Try is for using the view as its user would: **nothing changes the
+  design there**. Decided where the design is written, never per caller:
+  `commit( )`, `replaceDesign( )`, `undo( )` and `redo( )` in
+  `src/ui/store.js` start with `changesDesign( )`, which refuses in Try and
+  says so in the status (`TRY_HINT`); the edits of `src/ui/actions.js`
+  ask it first too (`editsSelection( )`). Who offers a change asks
+  `tryMode( )` and offers it not: the inspector, the Controls panel and
+  the Data tab are inert with a line at their top (`reflectMode( )` in
+  `src/app.js`), the class name, description, release, undo, redo and
+  the File menu's New, Open, Open class, Import and Drafts are disabled,
+  the outline drags nothing, the context menu disables its edits, the
+  command palette leaves them out and offers *Switch to Edit*. What only
+  reads or leaves the editor - the views, device, zoom, theme, Export,
+  Save, Copy - works in Try. What the app in the canvas changes (a value
+  typed into a bound field) is the app's model and never reaches the
+  design. A new way to change the design goes through `commit( )`
+  (`test/actions.test.mjs` holds the four writers and every edit of
+  `actions.js` to the guard).
 - The preview module (`src/preview/init.js`) runs inside UI5 1.71: ES5
   style, `sap.ui.define`, no API newer than 1.71.
 

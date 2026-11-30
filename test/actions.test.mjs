@@ -100,3 +100,34 @@ test('in Try the clipboard cuts and pastes nothing, and copies as ever', async (
   assert.match(state.clipboard, new RegExp(buttons[0]));
   assert.equal(snapshot(), before);
 });
+
+// Try changes no design at all (changesDesign( ) in src/ui/store.js): the
+// four places the design is written refuse there, whoever calls - the
+// inspector, the Data tab, the File menu, undo and redo - with the same line.
+test('in Try nothing writes the design: commit, replaceDesign, undo and redo refuse', async () => {
+  const { commit, replaceDesign, undo, redo } = await import('../src/ui/store.js');
+  fresh();
+  commit((d) => { d.description = 'one step to undo'; });
+  const before = snapshot();
+  const undoSteps = state.undo.length;
+  state.mode = 'interact';
+  status.textContent = '';
+  commit((d) => { d.className = 'ZCL_CHANGED_IN_TRY'; });
+  assert.equal(snapshot(), before);
+  assert.equal(status.textContent, TRY_HINT);
+  replaceDesign(STARTERS.find((s) => s.id !== 'form').make());
+  assert.equal(snapshot(), before);
+  undo();
+  assert.equal(snapshot(), before);
+  assert.equal(state.undo.length, undoSteps);
+  redo();
+  assert.equal(snapshot(), before);
+  // and in Edit again, they all write
+  state.mode = 'design';
+  undo();
+  assert.notEqual(snapshot(), before);
+  redo();
+  assert.equal(snapshot(), before);
+  commit((d) => { d.className = 'ZCL_CHANGED_IN_EDIT'; });
+  assert.equal(state.design.className, 'ZCL_CHANGED_IN_EDIT');
+});

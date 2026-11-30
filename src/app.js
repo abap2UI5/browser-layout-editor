@@ -12,7 +12,7 @@ import { validate, checkClassName, normalizeDesign } from './model.js';
 import { generateClass, fileName } from './abap.js';
 import { generateClassSource } from './clas.js';
 import { toXml } from './xml.js';
-import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab } from './ui/store.js';
+import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
 import { $, toast, toastError, download } from './ui/dom.js';
 import { renderInsert, renderInsertTarget, onInsertKey } from './ui/insert.js';
 import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/layers.js';
@@ -118,8 +118,31 @@ function renderAll(opts = {}) {
   renderInsertTarget();
   if (state.view !== 'canvas') renderCode();
   sendPreview();
-  $('#btnUndo').disabled = !state.undo.length;
-  $('#btnRedo').disabled = !state.redo.length;
+  reflectMode();
+}
+
+// Try changes no design (changesDesign( ) in src/ui/store.js refuses every
+// write), and says so before anybody tries: the panels that edit it are
+// inert - visible, unclickable, a line at their top saying why - and the
+// fields and the File menu's entries that would replace it are disabled.
+// What only reads or leaves the editor - the views, the device, the zoom,
+// the theme, Export, Save, the palette's Switch to Edit - stays as it is.
+const TRY_DISABLES = ['className', 'description', 'abapRelease', 'btnNew', 'btnOpen', 'btnOpenClass', 'btnImport', 'btnRecent'];
+const TRY_INERT = ['inspector', 'panel-insert', 'dataPanel'];
+function reflectMode() {
+  const trying = tryMode();
+  document.body.classList.toggle('is-try', trying);
+  for (const id of TRY_INERT) { const el = document.getElementById(id); if (el) el.inert = trying; }
+  for (const id of TRY_DISABLES) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.disabled = trying;
+    if (trying) el.dataset.tryTitle ??= el.title || '';
+    el.title = trying ? TRY_HINT : el.dataset.tryTitle ?? el.title;
+    if (!trying) delete el.dataset.tryTitle;
+  }
+  $('#btnUndo').disabled = trying || !state.undo.length;
+  $('#btnRedo').disabled = trying || !state.redo.length;
 }
 
 
@@ -203,6 +226,8 @@ function wire() {
       for (const x of document.querySelectorAll('[data-mode]')) x.classList.toggle('active', x === b);
       postPreview({ type: 'mode', mode: state.mode });
       renderEventLog();
+      reflectMode();
+      if (state.panel === 'layers') renderLayers();
     };
   }
   // a click on a line of the class selects the control it writes
@@ -372,4 +397,4 @@ if (!fromLink) {
 window.addEventListener('hashchange', () => closeFirstSteps(false));
 
 // for the browser tests and the curious: the state and the generators
-window.designer = { state, generateClass, generateClassSource, toXml, validate, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl };
+window.designer = { state, generateClass, generateClassSource, toXml, validate, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl, undo, redo };

@@ -660,3 +660,21 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
   .workspace[data-pane="code"] .stage-bar,
   .workspace[data-pane="code"] .crumbs { display: none; }
 }
+
+/* Try: the design is read-only (changesDesign( ) in src/ui/store.js). The
+   panels that edit it are inert there (app.js, reflectMode( )) and say so
+   at their top; the line is the panel's own pseudo-element, so it survives
+   every re-render of what is inside. */
+body.is-try #inspector > *, body.is-try #panel-insert > *, body.is-try #dataPanel > * { opacity: .5; }
+body.is-try #inspector::before, body.is-try #panel-insert::before, body.is-try #dataPanel::before {
+  content: 'Read-only while you try the view - press Edit to change the design';
+  display: block;
+  margin: 10px 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft, rgba(208, 60, 74, .08));
+  color: var(--text, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+}
+body.is-try .classfield :is(input, select) { opacity: .55; }

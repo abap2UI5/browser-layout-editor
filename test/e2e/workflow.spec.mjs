@@ -575,7 +575,9 @@ test('in Try no route edits the selection: the palette, the context menu, the ca
   // the palette: the edits are gone, what changes nothing stays, and the
   // words one looks for lead back to Edit
   for (const t of EDITS) expect(await titles(t), t).not.toContain(t);
-  for (const t of ['Copy selection', 'Copy properties', 'Select parent', 'Undo']) expect(await titles(t), t).toContain(t);
+  for (const t of ['Copy selection', 'Copy properties', 'Select parent']) expect(await titles(t), t).toContain(t);
+  // and undo with them: Try changes no design, not even back (the test below)
+  expect(await titles('Undo')).not.toContain('Undo');
   expect(await titles('delete')).toContain('Switch to Edit');
 
   // the context menu of the outline: the edits disabled, and why
@@ -622,6 +624,74 @@ test('in Try no route edits the selection: the palette, the context menu, the ca
   await expect(page.locator('[data-mode="design"]')).toHaveClass(/active/);
   await preview(page).locator('html').evaluate((el, m) => window.parent.postMessage(m, '*'), { source: 'dsg-preview', type: 'action', action: 'del', id: button });
   await expect.poll(async () => (await nodeIds(page, 'Button')).length).toBe(buttons.length - 1);
+});
+
+// Try is for using the view as its user would: nothing changes the design
+// there (changesDesign( ) in src/ui/store.js) - not the panels, which are
+// inert and say why, not the fields and the File menu's entries that would
+// replace it, not undo, not a direct call. What the app itself changes -
+// a value typed into a bound field - is the app's, and works.
+test('Try is read-only: no panel, field, menu entry, key or call changes the design, and the app still takes input', async ({ designer: page }) => {
+  const design = () => page.evaluate(() => JSON.stringify(window.designer.state.design));
+  const HINT = 'Try uses the view - switch to Edit to change the design';
+  // one step to undo, so undo has something it could take back
+  await page.evaluate(() => window.designer.commit((d) => { d.description = 'before Try'; }));
+  await expect(page.locator('#btnUndo')).toBeEnabled();
+  await page.locator('[data-mode="interact"]').click();
+  const before = await design();
+
+  // the panels: inert, with the line that says why
+  for (const sel of ['#inspector', '#dataPanel']) {
+    if (sel === '#dataPanel') await page.getByRole('tab', { name: 'Data' }).click();
+    expect(await page.locator(sel).evaluate((el) => el.inert), sel).toBe(true);
+    expect(await page.locator(sel).evaluate((el) => getComputedStyle(el, '::before').content), sel).toContain('Read-only while you try the view');
+  }
+  await page.getByRole('tab', { name: 'Controls' }).click();
+  expect(await page.locator('#panel-insert').evaluate((el) => el.inert)).toBe(true);
+  // the fields that write the class, undo and redo, and the File menu's
+  // entries that would replace the design - Save stays
+  for (const id of ['className', 'description', 'abapRelease', 'btnUndo', 'btnRedo']) await expect(page.locator(`#${id}`), id).toBeDisabled();
+  await page.locator('#btnFile').click();
+  for (const id of ['btnNew', 'btnOpen', 'btnOpenClass', 'btnImport', 'btnRecent']) {
+    await expect(page.locator(`#${id}`), id).toBeDisabled();
+    await expect(page.locator(`#${id}`), id).toHaveAttribute('title', HINT);
+  }
+  for (const id of ['btnSave', 'btnSaveBrowser']) await expect(page.locator(`#${id}`), id).toBeEnabled();
+  await page.keyboard.press('Escape');
+  // the outline is read, not dragged
+  await page.getByRole('tab', { name: 'Outline' }).click();
+  expect(await page.locator('#layers .lrow[draggable="true"]').count()).toBe(0);
+  // the palette offers no insert
+  await page.keyboard.press('Control+k');
+  await page.locator('#cmdkInput').fill('Button');
+  await expect(page.locator('#cmdkList .cmdk-item', { hasText: 'insert' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // the keys and any direct call: refused where the design is written
+  await page.locator('#crumbs').click({ position: { x: 300, y: 8 } });
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#statusText')).toHaveText(HINT);
+  await page.evaluate(() => {
+    const d = window.designer;
+    d.commit((x) => { x.className = 'ZCL_IN_TRY'; });
+    d.undo();
+    d.redo();
+  });
+  expect(await design()).toBe(before);
+
+  // the app takes input as its user would, and the design is not touched
+  const field = preview(page).getByRole('textbox').first();
+  await field.fill('Typed in Try');
+  await expect(field).toHaveValue('Typed in Try');
+  expect(await design()).toBe(before);
+
+  // Edit: everything writes again
+  await page.locator('[data-mode="design"]').click();
+  expect(await page.locator('#inspector').evaluate((el) => el.inert)).toBe(false);
+  await expect(page.locator('#className')).toBeEnabled();
+  await page.locator('#className').fill('ZCL_AFTER_TRY');
+  await expect.poll(() => page.evaluate(() => window.designer.state.design.className)).toBe('ZCL_AFTER_TRY');
+  await page.locator('#btnUndo').click();
+  await expect.poll(() => page.evaluate(() => window.designer.state.design.className)).not.toBe('ZCL_AFTER_TRY');
 });
 
 test('a double-click on a field bound to an attribute edits the value it shows', async ({ designer: page }) => {
