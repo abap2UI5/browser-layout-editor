@@ -154,7 +154,8 @@ Also in the editor:
   properties of one control on others that have them.
 - A **double-click** on a control on the canvas edits its text right
   there (text, title, header text, …): Enter keeps it, Escape takes it
-  back.
+  back. On a field bound to a text attribute it edits the value the
+  attribute has - what the field shows - and the binding stays.
 - *Controls* lists the controls inserted last first, under *Recently
   used*. An empty container gets room and a dashed frame on the canvas, so
   there is something to drop into.
@@ -177,25 +178,31 @@ Also in the editor:
   from a spreadsheet or CSV - with a header line, the columns go to the
   fields of the same name, and a new name becomes a new field.
 - **Try** mode lists the events the view raised, with what the user
-  had changed in the model by then - what `on_event` would read.
+  had changed in the model by then - what `on_event` would read. The
+  canvas shows no selection there, and no key edits one.
 - The editor itself is light, dark or as the system (◐, the last button of
   the bar, with ⛶ for full screen before it). The choice is one for all
   four abap2UI5 tools - set it in the playground and the editor follows;
   the canvas follows it too (*Auto*, the default theme: Horizon light or
   dark), unless a theme is picked for it. The canvas zooms out
   to 75% or 50% for a large view at a glance - the device width stays the
-  width the view gets.
+  width the view gets, and the whole view is shown at that scale.
 - The outline marks controls bound to data (●) and controls that raise an
   event (⚡); *Copy* above the code copies what the tab shows.
 - The canvas can show a phone or tablet width, the Horizon, Quartz or
   Belize themes, and any UI5 version: *UI5 preview* suggests the releases
   the playground checks against too; enter `1.71` (or `1.71.80`) to see the
-  view on the oldest release abap2UI5 supports.
+  view on the oldest release abap2UI5 supports. *Tablet* is 820px to the
+  view on any screen: where the canvas has less room, the view is scaled
+  down to fit and the bar says by how much. A theme the canvas's UI5 does
+  not have (Belize on the newer releases) goes back to *Auto*, and says
+  so; a UI5 that does not load (no such version, a wrong URL) is said at
+  once, on the canvas and at the field.
 - The bar says what was last done in one line after the class fields, and
   how many problems there are - a click opens them.
 - On a phone the editor shows one pane at a time: *Controls*, *Design*,
   *Code*, *Properties*.
-- A first visit gets a hint strip over the canvas (*New here? Try:*);
+- A first visit gets a hint strip under the canvas (*New here? Try:*);
   closed once, it stays closed.
 
 ## What the generated class needs
@@ -287,6 +294,9 @@ own server (`/…` or `./…`). Empty goes back to the CDN.
 https://editor.example.com/index.html?ui5=http://127.0.0.1:8081/
 ```
 
+A `?ui5=` in a link holds for that visit only - the UI5 chosen in the
+*UI5 preview* field is the one that is remembered.
+
 A UI5 runs its scripts with the editor's rights, so a link may only
 name a UI5 on the editor's own server, on `localhost` / `127.0.0.1`, or
 on SAP's UI5 CDNs (`sdk.openui5.org`, `ui5.sap.com`). A link that names
@@ -325,7 +335,7 @@ runtime. Run it when the palette gains a control.
 | `src/diff.js` | The line diff of the *Changes* tab |
 | `src/app.js` | The editor UI: wires the panels and renders them on every change |
 | `src/ui/store.js` | The state, commit( ) with undo and the browser store, selection |
-| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu), context (the context menu), inline (a text edited on the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme, phone, first-steps, ui5field, release, tools |
+| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu), context (the context menu), inline (a text edited on the canvas), device (the device width and the zoom of the canvas), preview-url (the address of the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme, phone, first-steps, ui5field, release, tools |
 | `src/preview/init.js` | The preview frame (a UI5 module) |
 | `tools/` | Dev server, metadata dump, class generation, runtime verification |
 | `test/` | Unit tests, fixtures, the builder model, browser tests |

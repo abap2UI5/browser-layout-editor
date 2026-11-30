@@ -74,6 +74,23 @@ The product is the generated class. It must:
   in `src/ui/store.js`, the same list in `preview.html`, which takes any
   host only inside the editor's sandboxed canvas). Any other host comes
   from the UI5 field, typed by the user. Never widen the list for a link.
+  A link's `?ui5=` holds for the visit (`canvasUi5( )`) and is never
+  written to the preferences.
+- The canvas is started twice over, by one address: an inline script in
+  `index.html` sets the frame's `src` before the modules are loaded, and
+  `previewUrl( )` (`src/ui/preview-url.js`) computes the same address for
+  `loadPreview( )`, which keeps the frame when the two agree and says
+  `hello` - the canvas answers with the `ready` (or the boot error) it
+  posted before anybody listened. The inline script takes from a link's
+  `?ui5=` only a plain version or `local`, never a URL: the allow-list is
+  written once, in the modules. Change how the address is made in both
+  places; `test/index.test.mjs` runs the two against each other, and holds
+  the `<link rel="modulepreload">` list of `index.html` to the import
+  graph of `src/app.js` - a new module is a new line there.
+- The canvas is scaled by a CSS transform with its own size set against
+  it (`src/ui/device.js`), never by `zoom`: a device is the width the
+  view gets, and the one factor `canvasScale( )` translates every point
+  between the editor's page and the canvas (`src/ui/preview.js`).
 - The canvas frame is `sandbox="allow-scripts"` (`index.html`): a design's
   markup (`core:HTML`, a class opened from a link) runs in an opaque
   origin, never on the origin the four tools share. Never add
@@ -136,7 +153,8 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
   Code | Properties* (`src/ui/phone.js`, `.workspace[data-pane]`); the bar
   drops the word "abap2UI5" there, as the other tools do.
 - The first visit gets the playground's hint strip, `FIRST_STEPS` with four
-  chips that act (`src/ui/first-steps.js`); closed once, closed for good,
+  chips that act (`src/ui/first-steps.js`), under the canvas and never
+  over the view; closed once, closed for good,
   and never over a design that came by link or an opened class. The
   browser tests start with it closed (`test/e2e/fixtures.mjs`).
 - The UI5 field of the canvas suggests `UI5_RELEASES` (labels by
@@ -152,7 +170,7 @@ place, without booting UI5 again. A theme picked in the select stays.
 | Command | What |
 |---|---|
 | `npm run serve` | The designer on http://127.0.0.1:8080/ |
-| `npm test` | Unit tests (catalogue vs. 1.71, class format, chain vs. builder model, import, the vendored chain writer, `family.js` and the palette vs. the playground - `PLAYGROUND_DIR=<checkout>` to compare with a local one) |
+| `npm test` | Unit tests (catalogue vs. 1.71, class format, chain vs. builder model, import, the vendored chain writer, `index.html` against the modules it preloads and the canvas it starts, `family.js` and the palette vs. the playground - `PLAYGROUND_DIR=<checkout>` to compare with a local one) |
 | `npm run check:abap` | abap2UI5 linter over the generated classes |
 | `npm run check:abap702` | abaplint at v702 over the generated 7.02 classes (also part of `npm test`) |
 | `npm run verify:abap` | Transpile and run the generated classes on abap2UI5 |
