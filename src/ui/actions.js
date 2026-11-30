@@ -1,12 +1,34 @@
 // The edits on the selection - delete, duplicate, move, select the parent,
-// wrap - one implementation for the keys, the command palette and the
-// toolbar on the canvas. Each takes the selection, or the ids it is given.
+// wrap - one implementation for the keys, the command palette, the context
+// menu and the toolbar on the canvas. Each takes the selection, or the ids
+// it is given.
+//
+// Try uses the view: the canvas shows no selection there, so nothing edits
+// one - a Delete would take a control nobody sees marked. That is decided
+// here, once, for every caller (`editsSelection( )`); the clipboard's cut
+// and paste (src/ui/edit.js) ask it too. Whoever offers these edits - the
+// command palette, the context menu - asks `tryMode( )` and offers them
+// not.
 import { findNode, isAncestor, removeNode, duplicateNode, shiftNode, wrapNodes } from '../model.js';
 import { state, commit, select, selectMany, selectedIds } from './store.js';
-import { toast, displayType } from './dom.js';
+import { toast, setStatus, displayType } from './dom.js';
 
 // the controls a container can wrap a selection in
 export const WRAPPERS = ['VBox', 'HBox', 'FlexBox', 'Panel'];
+
+export const TRY_HINT = 'Try uses the view - switch to Edit to change the design';
+
+export function tryMode() {
+  return state.mode === 'interact';
+}
+
+// may the selection be edited now? In Try it may not, and the status says
+// so - the one line every route gets
+export function editsSelection() {
+  if (!tryMode()) return true;
+  setStatus(TRY_HINT);
+  return false;
+}
 
 // the selected controls without those inside another selected one: what
 // happens to a control happens to its children anyway
@@ -15,6 +37,7 @@ function topmost(ids) {
 }
 
 export function deleteSelection(ids = selectedIds()) {
+  if (!editsSelection()) return;
   const list = topmost(ids.filter((id) => id !== 'root'));
   if (!list.length) return;
   commit((d) => {
@@ -26,6 +49,7 @@ export function deleteSelection(ids = selectedIds()) {
 }
 
 export function duplicateSelection(ids = selectedIds()) {
+  if (!editsSelection()) return;
   const list = topmost(ids.filter((id) => id !== 'root'));
   if (!list.length) return;
   const copies = [];
@@ -43,6 +67,7 @@ export function duplicateSelection(ids = selectedIds()) {
 // one place up (-1) or down (+1) among the siblings; several selected
 // controls move together, in the order that keeps them in order
 export function moveSelection(delta, ids = selectedIds()) {
+  if (!editsSelection()) return;
   const list = topmost(ids.filter((id) => id !== 'root'));
   if (!list.length) return;
   const keep = [...list];
@@ -67,6 +92,7 @@ export function selectParent(id = state.selected) {
 }
 
 export function wrapSelection(type, ids = selectedIds()) {
+  if (!editsSelection()) return;
   const list = topmost(ids.filter((id) => id !== 'root'));
   if (!list.length) { toast('Select the controls to wrap first'); return; }
   // a wrap that failed has said why (commit( ) shows the error) - and

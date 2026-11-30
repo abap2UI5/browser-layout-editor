@@ -8,6 +8,7 @@ import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
 import { state, commit, ancestors, selectedIds, selectMany, savePrefs } from './store.js';
 import { toast, displayType } from './dom.js';
+import { editsSelection } from './actions.js';
 import { describeControl } from './preview.js';
 import { renderInsert } from './insert.js';
 
@@ -199,6 +200,8 @@ export function newAttributeFor(d, nodeId, p, def) {
 const CLIP_MARK = 'abap2ui5-designer:node';
 
 export function copySelection(cut) {
+  // a cut edits the selection: not in Try (src/ui/actions.js)
+  if (cut && !editsSelection()) return;
   const root = state.design.root;
   const ids = selectedIds().filter((id) => !selectedIds().some((o) => o !== id && isAncestor(root, o, id)));
   const hits = ids.map((id) => findNode(root, id)).filter((x) => x && x.parent);
@@ -226,6 +229,7 @@ export function copySelection(cut) {
 }
 
 export async function pasteSelection() {
+  if (!editsSelection()) return;
   let text = state.clipboard;
   try {
     const sys = await navigator.clipboard.readText();
@@ -288,6 +292,7 @@ export function copyProperties() {
 
 // onto every selected control, each property that control has
 export function pasteProperties() {
+  if (!editsSelection()) return;
   const clip = state.propClipboard;
   if (!clip) { toast('Copy the properties of a control first'); return; }
   let set = 0;

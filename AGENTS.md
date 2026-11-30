@@ -104,6 +104,14 @@ The product is the generated class. It must:
   selected control; the keys, the command palette, the canvas toolbar and
   the context menu (`src/ui/context.js`) call it. A question to the user goes through `choose( )` in
   `src/ui/dom.js`, never the browser's `confirm( )`.
+- Try edits no selection (the canvas shows none there), and that is
+  decided where the edits are written, never per caller: every edit of
+  `src/ui/actions.js` starts with `editsSelection( )`, which refuses in
+  Try and says so in the status; the clipboard's cut, paste and paste
+  properties (`src/ui/edit.js`) ask it too. Who offers the edits asks
+  `tryMode( )`: the context menu disables them, the command palette
+  leaves them out. A new edit on the selection goes into `actions.js`
+  (`test/actions.test.mjs` holds each one there to the guard).
 - The preview module (`src/preview/init.js`) runs inside UI5 1.71: ES5
   style, `sap.ui.define`, no API newer than 1.71.
 
@@ -164,6 +172,14 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
 The canvas theme is *Auto* by default (`src/ui/canvas-theme.js`): Horizon,
 light or dark as the editor - Quartz on a UI5 before 1.102 - switched in
 place, without booting UI5 again. A theme picked in the select stays.
+Which UI5 has which theme is written once, `themeInUi5( )` there (Quartz
+from 1.65, Horizon from 1.102, Belize before 1.136): the select disables
+and labels the others as soon as the version is known - from the UI5
+field when it holds a version, else from the canvas's `ready`
+(`onUi5Version( )` in `src/ui/preview.js`). The check after boot
+(`onThemeFallback( )`) stays as the safety net for what the list gets
+wrong or learns too late. A new option in the select needs its range
+there.
 
 ## Commands
 

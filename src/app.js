@@ -19,7 +19,7 @@ import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/la
 import { renderInspector } from './ui/inspector.js';
 import { renderData, renderIssues } from './ui/data.js';
 import { renderCode, highlightCode, setCode, setView, copyText, codeText } from './ui/code.js';
-import { loadPreview, postPreview, sendPreview, renderEventLog, themePreview, onThemeFallback } from './ui/preview.js';
+import { loadPreview, postPreview, sendPreview, renderEventLog, themePreview, onThemeFallback, onUi5Version } from './ui/preview.js';
 import { layoutCanvas, wireCanvasLayout } from './ui/device.js';
 import { handleDrop, copySelection, pasteSelection, addControlByName, addControl } from './ui/edit.js';
 import { openPalette } from './ui/palette.js';
@@ -28,7 +28,7 @@ import { onKey, helpDialog } from './ui/keys.js';
 import { wireAppearance, wireFullscreen } from './ui/appearance.js';
 import { fillToolMenu, fillOpenIn } from './ui/tools.js';
 import { fillReleaseSelect, releaseOfDesign, designRelease, rememberRelease } from './ui/release.js';
-import { followAppearance, canvasTheme } from './ui/canvas-theme.js';
+import { followAppearance, canvasTheme, themeInUi5, quartzFor } from './ui/canvas-theme.js';
 import { fillUi5List, readUi5, minorOf } from './ui/ui5field.js';
 import { wirePhoneTabs, showPane, onPhone } from './ui/phone.js';
 import { showFirstSteps, closeFirstSteps } from './ui/first-steps.js';
@@ -229,14 +229,32 @@ function wire() {
   theme.value = state.prefs.theme || 'auto';
   const themeChosen = followAppearance(themePreview);
   theme.onchange = () => { state.prefs.theme = theme.value; savePrefs(); themeChosen(); loadPreview(); };
-  // A theme the canvas's UI5 does not have (Belize went with newer
-  // releases): UI5 shows its default instead. The select says what is
-  // shown - back on Auto - and offers that theme no more on this UI5.
-  const themeName = (v) => { const o = [...theme.options].find((x) => x.value === v); return o ? o.dataset.name || o.textContent : v; };
+  // The themes a UI5 does not have (Horizon before 1.102, Belize from
+  // 1.136 on - themeInUi5( )) are not offered: disabled, and the option
+  // says why. Decided as soon as the version is known - typed as a number
+  // into the UI5 field at once, otherwise when the canvas says what it
+  // runs ("latest", a UI5 by URL); a version not known yet offers all.
+  for (const o of theme.options) o.dataset.name = o.textContent;
+  const themeName = (v) => { const o = [...theme.options].find((x) => x.value === v); return o ? o.dataset.name : v; };
+  const withhold = (opt, version) => { opt.disabled = true; opt.textContent = `${opt.dataset.name} (not in UI5 ${version})`; };
+  const offerThemes = (version) => {
+    for (const o of theme.options) {
+      if (themeInUi5(o.value, version)) { o.disabled = false; o.textContent = o.dataset.name; } else withhold(o, version);
+    }
+    // the select names what the canvas shows: a Horizon picked for a newer
+    // UI5 is Quartz on this one (the preference stays as it was picked)
+    const picked = state.prefs.theme || 'auto';
+    theme.value = themeInUi5(picked, version) ? picked : quartzFor(picked);
+  };
+  onUi5Version(offerThemes);
+  // The safety net: a theme the list above takes for there, and the
+  // canvas's UI5 has not - or one picked while the version was not known.
+  // UI5 shows its default instead; the select says what is shown - back
+  // on Auto - and offers that theme no more on this UI5.
   onThemeFallback((picked, shown, version) => {
     const name = themeName(picked);
     const opt = [...theme.options].find((x) => x.value === picked);
-    if (opt) { opt.dataset.name = name; opt.disabled = true; opt.textContent = `${name} (not in UI5 ${version})`; }
+    if (opt) withhold(opt, version);
     state.prefs.theme = 'auto';
     theme.value = 'auto';
     savePrefs();
@@ -245,11 +263,11 @@ function wire() {
     themeChosen();
     toast(`UI5 ${version} has no ${name} theme - the canvas shows ${themeName(shown)}, the theme is back on Auto`);
   });
-  const offerAllThemes = () => { for (const o of theme.options) if (o.disabled) { o.disabled = false; o.textContent = o.dataset.name; } };
   // the UI5 of the canvas: a release of the list, any version or a URL
   const ver = $('#ui5version');
   fillUi5List($('#ui5versions'));
   ver.value = canvasUi5() && !canvasUi5().startsWith('local') ? canvasUi5() : '';
+  offerThemes(canvasUi5());
   ver.onchange = () => {
     const v = readUi5(ver.value);
     if (v === null) { ver.classList.add('invalid'); toast('A version like 1.71 or 1.71.80, the URL of a UI5 of your own, or latest'); return; }
@@ -258,12 +276,11 @@ function wire() {
     state.prefs.ui5 = v;
     // typed here, it is the user's choice - a link's UI5 no longer holds
     delete state.linkUi5;
-    offerAllThemes();
     const minor = minorOf(v);
-    if (minor !== null && minor < 102 && /^sap_horizon/.test(state.prefs.theme)) {
-      state.prefs.theme = state.prefs.theme === 'sap_horizon_dark' ? 'sap_fiori_3_dark' : 'sap_fiori_3';
-      theme.value = state.prefs.theme;
-    }
+    if (minor !== null && minor < 102 && /^sap_horizon/.test(state.prefs.theme)) state.prefs.theme = quartzFor(state.prefs.theme);
+    // a version says at once which themes it has; "latest" and a URL say
+    // it when the canvas is up
+    offerThemes(v);
     savePrefs();
     loadPreview();
   };

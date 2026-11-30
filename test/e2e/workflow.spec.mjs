@@ -486,6 +486,31 @@ test('an attribute name has the width of the Data tab', async ({ designer: page 
   expect((await page.locator('.attr-head .aname').first().boundingBox()).width).toBeGreaterThan(150);
 });
 
+test('a table field\'s name has the width of its card in the Data tab, also a field of a field', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.attributes.push({ name: 't_orders', type: 'table', fields: [
+      { name: 'DESCRIPTION_LONG', type: 'string' },
+      { name: 'DELIVERY_DATE', type: 'date' },
+      { name: 'ITEMS', type: 'table', fields: [{ name: 'MATERIAL_NUMBER', type: 'string' }] },
+    ], rows: [] });
+  }));
+  await page.getByRole('tab', { name: 'Data' }).click();
+  const card = page.locator('#dataPanel .attr', { has: page.locator('.subfields') });
+  const names = card.locator('.frow input[aria-label="Field name"]');
+  await expect(names).toHaveCount(4);
+  for (const name of await names.all()) {
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), await name.inputValue()).toBe(true);
+  }
+  expect((await names.first().boundingBox()).width).toBeGreaterThan(150);
+  // its type, the arrows and the ✕ on the line under it, inside the card
+  const row = card.locator('.frow').first();
+  const [name, type, del, box] = await Promise.all([row.locator('input').boundingBox(), row.locator('select').boundingBox(), row.locator('button.danger').boundingBox(), card.boundingBox()]);
+  expect(type.y).toBeGreaterThanOrEqual(name.y + name.height);
+  expect(Math.abs((type.y + type.height / 2) - (del.y + del.height / 2))).toBeLessThan(3);
+  expect(type.width).toBeGreaterThan(60);
+  expect(del.x + del.width).toBeLessThanOrEqual(box.x + box.width);
+});
+
 test('a link that was cut off says it is damaged, also one that is no base64', async ({ designer: page }) => {
   const link = await page.evaluate(async () => {
     const { designToLink } = await import('./src/ui/store.js');
@@ -521,6 +546,82 @@ test('Try shows no selection on the canvas, and no key edits one', async ({ desi
   await page.locator('#crumbs').click({ position: { x: 300, y: 8 } });
   await page.keyboard.press('Delete');
   await expect.poll(async () => (await nodeIds(page, 'Button')).length).toBe(1);
+});
+
+test('in Try no route edits the selection: the palette, the context menu, the canvas toolbar', async ({ designer: page }) => {
+  const buttons = await nodeIds(page, 'Button');
+  const button = buttons[0];
+  const design = () => page.evaluate(() => JSON.stringify(window.designer.state.design));
+  await page.evaluate((id) => window.designer.select(id), button);
+  // something to paste, of both kinds
+  await page.evaluate(() => window.designer.copySelection(false));
+  await page.keyboard.press('Control+k');
+  await page.locator('#cmdkInput').fill('copy properties');
+  await page.keyboard.press('Enter');
+  const titles = async (q) => {
+    await page.keyboard.press('Control+k');
+    await page.locator('#cmdkInput').fill(q);
+    const list = await page.locator('#cmdkList .cmdk-item .ck + span').allTextContents();
+    await page.keyboard.press('Escape');
+    return list;
+  };
+  const EDITS = ['Delete selection', 'Duplicate selection', 'Cut selection', 'Move selection up', 'Move selection down', 'Paste', 'Paste properties onto selection', 'Wrap selection in VBox', 'Wrap selection in Panel'];
+  // Edit offers them all
+  for (const t of EDITS) expect(await titles(t), t).toContain(t);
+  expect(await titles('Switch to Edit')).not.toContain('Switch to Edit');
+
+  await page.locator('[data-mode="interact"]').click();
+  const before = await design();
+  // the palette: the edits are gone, what changes nothing stays, and the
+  // words one looks for lead back to Edit
+  for (const t of EDITS) expect(await titles(t), t).not.toContain(t);
+  for (const t of ['Copy selection', 'Copy properties', 'Select parent', 'Undo']) expect(await titles(t), t).toContain(t);
+  expect(await titles('delete')).toContain('Switch to Edit');
+
+  // the context menu of the outline: the edits disabled, and why
+  await page.getByRole('tab', { name: 'Outline' }).click();
+  await page.locator(`#layers .lrow[data-id="${button}"]`).click({ button: 'right' });
+  const menu = page.locator('.menu.ctx');
+  await expect(menu).toContainText('switch to Edit');
+  const entry = (text) => menu.locator('button').filter({ has: page.locator(`span:text-is("${text}")`) });
+  for (const name of ['Move up', 'Move down', 'Cut', 'Paste', 'Duplicate', 'Paste properties', 'VBox', 'HBox', 'FlexBox', 'Panel', 'Delete']) {
+    await expect(entry(name), name).toBeDisabled();
+  }
+  await expect(entry('Copy')).toBeEnabled();
+  await expect(entry('Copy properties')).toBeEnabled();
+  // the keys of the menu walk what can be pressed
+  await expect(menu.locator('button:focus')).toBeEnabled();
+  await page.keyboard.press('End');
+  await expect(menu.locator('button:focus')).toHaveText('Copy properties');
+  // a disabled entry takes no click
+  await entry('Delete').click({ force: true });
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  expect(await design()).toBe(before);
+
+  // the canvas toolbar's messages, should the canvas ever send one in Try,
+  // and whatever else calls the edits: refused where they are written,
+  // with the line the keys get
+  for (const action of ['del', 'dup', 'up', 'down']) {
+    await page.evaluate(() => { document.querySelector('#statusText').textContent = ''; });
+    await preview(page).locator('html').evaluate((el, m) => window.parent.postMessage(m, '*'), { source: 'dsg-preview', type: 'action', action, id: button });
+    await expect(page.locator('#statusText'), action).toHaveText('Try uses the view - switch to Edit to change the design');
+    expect(await design(), action).toBe(before);
+  }
+  await page.evaluate(() => { document.querySelector('#statusText').textContent = ''; });
+  await page.evaluate(() => window.designer.pasteSelection());
+  await expect(page.locator('#statusText')).toHaveText('Try uses the view - switch to Edit to change the design');
+  await page.evaluate(() => window.designer.copySelection(true));
+  expect(await design()).toBe(before);
+  expect(await selected(page)).toBe(button);
+
+  // the palette's way back: Edit, where the same message deletes
+  await page.keyboard.press('Control+k');
+  await page.locator('#cmdkInput').fill('Switch to Edit');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-mode="design"]')).toHaveClass(/active/);
+  await preview(page).locator('html').evaluate((el, m) => window.parent.postMessage(m, '*'), { source: 'dsg-preview', type: 'action', action: 'del', id: button });
+  await expect.poll(async () => (await nodeIds(page, 'Button')).length).toBe(buttons.length - 1);
 });
 
 test('a double-click on a field bound to an attribute edits the value it shows', async ({ designer: page }) => {
