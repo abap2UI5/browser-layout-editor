@@ -410,7 +410,13 @@ test('the class is written for ABAP 7.02 when chosen, and saved with the design'
 
 test('the canvas boots UI5 from a URL of your own', async ({ page }) => {
   // the bootstrap the preview writes - no UI5 is loaded, from anywhere
-  await page.route((url) => url.pathname.endsWith('/sap-ui-core.js'), (route) => route.abort());
+  // (answered rather than refused for the host of its own the field takes
+  // below: a refused bootstrap is said at once on the UI5 field - "did not
+  // load" - and the field's check below raced that report; an empty script
+  // boots nothing and reports nothing)
+  await page.route((url) => url.pathname.endsWith('/sap-ui-core.js'), (route) => (new URL(route.request().url()).hostname === 'ui5.example.com'
+    ? route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* no UI5 here */' })
+    : route.abort()));
   const src = async (ui5) => {
     await page.goto(`/preview.html?ui5=${encodeURIComponent(ui5)}`, { waitUntil: 'domcontentloaded' });
     return page.locator('#sap-ui-bootstrap').getAttribute('src');
