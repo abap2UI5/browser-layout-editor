@@ -46,3 +46,37 @@ test('the canvas has the device\'s width and is scaled into the pane', () => {
   // a zoom that is none is 100%
   for (const z of [undefined, null, 0, 'x', -1]) assert.equal(canvasLayout('100%', z, 400).scale, 1);
 });
+
+test('a theme is offered on the UI5 releases that have it', async () => {
+  const { themeInUi5, quartzFor } = await import('../src/ui/canvas-theme.js');
+  // Belize left with 1.136 (sap/ui/core/theming/ThemeHelper knows it in
+  // 1.135.0 and no more in 1.136.0)
+  for (const v of ['1.71', '1.71.80', '1.120.51', '1.135.0']) assert.equal(themeInUi5('sap_belize', v), true, v);
+  for (const v of ['1.136', '1.136.0', '1.144.0', '1.154.0']) {
+    for (const t of ['sap_belize', 'sap_belize_plus', 'sap_belize_hcb']) assert.equal(themeInUi5(t, v), false, `${t} ${v}`);
+  }
+  // Horizon came with 1.102, Quartz with 1.65
+  for (const t of ['sap_horizon', 'sap_horizon_dark']) {
+    assert.equal(themeInUi5(t, '1.101.0'), false, t);
+    assert.equal(themeInUi5(t, '1.71.80'), false, t);
+    assert.equal(themeInUi5(t, '1.102.0'), true, t);
+    assert.equal(themeInUi5(t, '1.154.0'), true, t);
+  }
+  for (const t of ['sap_fiori_3', 'sap_fiori_3_dark']) {
+    assert.equal(themeInUi5(t, '1.64.0'), false, t);
+    for (const v of ['1.65.0', '1.71.80', '1.136.7', '1.154.0']) assert.equal(themeInUi5(t, v), true, `${t} ${v}`);
+  }
+  // Auto is no theme, and always there; so is a theme nobody listed
+  for (const v of ['1.71.80', '1.154.0']) {
+    assert.equal(themeInUi5('auto', v), true);
+    assert.equal(themeInUi5('my_company_theme', v), true);
+  }
+  // a version not known yet - the latest, a UI5 by URL, a local tree -
+  // has every theme until the canvas says what it runs
+  for (const v of ['', undefined, null, 'latest', 'local', 'local:171', 'https://ui5.example/1.71.80/', '/ui5/mine']) {
+    for (const t of ['sap_belize', 'sap_horizon', 'sap_fiori_3']) assert.equal(themeInUi5(t, v), true, `${t} ${v}`);
+  }
+  assert.equal(quartzFor('sap_horizon'), 'sap_fiori_3');
+  assert.equal(quartzFor('sap_horizon_dark'), 'sap_fiori_3_dark');
+  assert.equal(quartzFor('sap_belize'), 'sap_belize');
+});

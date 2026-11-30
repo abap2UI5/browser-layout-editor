@@ -13,6 +13,7 @@ import { openInlineEdit, closeInlineEdit } from './inline.js';
 import { previewUrl } from './preview-url.js';
 import { canvasScale } from './device.js';
 import { minorOf } from './ui5field.js';
+import { quartzFor } from './canvas-theme.js';
 
 
 let previewTimer = null;
@@ -104,6 +105,12 @@ function ui5FieldError(text) {
   el.title = text ? `${text}\n${ui5FieldTitle}` : ui5FieldTitle;
 }
 
+// `fn(version)`: the canvas says which UI5 it runs - before the theme is
+// checked, so what is decided from the version stands when the check
+// corrects it
+let ui5Seen = null;
+export function onUi5Version(fn) { ui5Seen = fn; }
+
 // `fn(picked, shown, version)`: the theme picked for the canvas is not in
 // its UI5, which shows `shown` instead
 let themeFallback = null;
@@ -113,7 +120,7 @@ function checkTheme(msg) {
   if (!msg.theme || !picked || picked === 'auto') return;
   // Horizon on a UI5 before 1.102 is Quartz, by design (preview.html)
   const minor = minorOf(msg.version);
-  const expected = minor !== null && minor < 102 ? picked.replace(/^sap_horizon/, 'sap_fiori_3') : picked;
+  const expected = minor !== null && minor < 102 ? quartzFor(picked) : picked;
   if (msg.theme !== expected && themeFallback) themeFallback(picked, msg.theme, msg.version);
 }
 
@@ -274,6 +281,7 @@ window.addEventListener('message', (e) => {
     describeUnknown();
     // the properties shown before UI5 was there learn their defaults
     emitChange();
+    if (ui5Seen) ui5Seen(msg.version);
     checkTheme(msg);
   } else if (msg.type === 'described') {
     const d = describing.get(msg.key);

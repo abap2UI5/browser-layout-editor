@@ -6,6 +6,34 @@
 // Horizon exists from UI5 1.102 on: an older canvas gets Quartz, light or
 // dark - preview.html at boot, src/preview/init.js on a switch.
 import { state } from './store.js';
+import { minorOf } from './ui5field.js';
+
+// Which UI5 has which theme, by minor release: [from, before). Quartz came
+// with 1.65, Horizon with 1.102, and Belize left with 1.136 - from there
+// on UI5 does not know the name and shows its default (the list of
+// sap/ui/core/theming/ThemeHelper: 1.135.0 has sap_belize, 1.136.0 has
+// not), although the CDN still serves the theme's files.
+const THEME_RANGES = [
+  [/^sap_horizon/, 102, Infinity],
+  [/^sap_fiori_3/, 65, Infinity],
+  [/^sap_belize/, 0, 136],
+];
+
+// does the UI5 of `version` (1.71, 1.136.7) have `theme`? A version that
+// is none - a URL, nothing, "latest" - is not known yet, and has it until
+// the canvas says what it runs; so has a theme this list does not know.
+export function themeInUi5(theme, version) {
+  const minor = minorOf(version);
+  const range = THEME_RANGES.find(([re]) => re.test(theme || ''));
+  if (minor === null || !range) return true;
+  return minor >= range[1] && minor < range[2];
+}
+
+// what the canvas shows for Horizon on a UI5 before 1.102: Quartz, light
+// or dark (preview.html, src/preview/init.js)
+export function quartzFor(theme) {
+  return String(theme || '').replace(/^sap_horizon/, 'sap_fiori_3');
+}
 
 const darkMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 

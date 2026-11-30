@@ -1,0 +1,102 @@
+// The edits on the selection (src/ui/actions.js) and the clipboard's cut
+// and paste (src/ui/edit.js): Try uses the view, and nothing edits the
+// selection there - whoever calls. Decided once, in editsSelection( ).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.location ??= new URL('http://127.0.0.1:8080/index.html');
+// the page, as far as these functions reach it: the status line and the toast
+const status = { textContent: '', title: '' };
+const toastBox = { replaceChildren() {}, append() {}, setAttribute() {}, classList: { add() {}, remove() {} } };
+globalThis.document ??= {
+  getElementById: (id) => (id === 'statusText' ? status : null),
+  querySelector: (sel) => (sel === '#toast' ? toastBox : null),
+  querySelectorAll: () => [],
+  addEventListener() {},
+  body: { dataset: {} },
+};
+globalThis.window ??= { addEventListener() {} };
+// the browser's store, which every edit writes to
+const stored = new Map();
+globalThis.localStorage ??= { getItem: (k) => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => { stored.set(k, String(v)); }, removeItem: (k) => { stored.delete(k); } };
+
+const { state, select } = await import('../src/ui/store.js');
+const { walk, findNode } = await import('../src/model.js');
+const { STARTERS } = await import('../src/starters.js');
+const actions = await import('../src/ui/actions.js');
+const { TRY_HINT, tryMode, editsSelection, deleteSelection, duplicateSelection, moveSelection, wrapSelection } = actions;
+
+const fresh = () => {
+  state.design = STARTERS.find((s) => s.id === 'form').make();
+  state.mode = 'design';
+  status.textContent = '';
+  const buttons = [];
+  walk(state.design.root, (n) => { if (n.type === 'Button') buttons.push(n.id); return true; });
+  select(buttons[0]);
+  return buttons;
+};
+const snapshot = () => JSON.stringify(state.design);
+
+test('in Edit the selection is edited', () => {
+  const buttons = fresh();
+  assert.equal(tryMode(), false);
+  assert.equal(editsSelection(), true);
+  deleteSelection();
+  assert.equal(findNode(state.design.root, buttons[0]), null);
+});
+
+test('in Try no edit of src/ui/actions.js changes the design, and each says why', () => {
+  const buttons = fresh();
+  state.mode = 'interact';
+  assert.equal(tryMode(), true);
+  const before = snapshot();
+  const rev = state.rev;
+  const edits = {
+    deleteSelection: () => deleteSelection(),
+    'deleteSelection(ids)': () => deleteSelection([buttons[0]]),
+    duplicateSelection: () => duplicateSelection(),
+    'duplicateSelection(ids)': () => duplicateSelection([buttons[0]]),
+    'moveSelection(-1)': () => moveSelection(-1),
+    'moveSelection(1, ids)': () => moveSelection(1, [buttons[0]]),
+    wrapSelection: () => wrapSelection('VBox'),
+    'wrapSelection(type, ids)': () => wrapSelection('Panel', [buttons[0]]),
+  };
+  for (const [name, run] of Object.entries(edits)) {
+    status.textContent = '';
+    run();
+    assert.equal(snapshot(), before, name);
+    assert.equal(state.rev, rev, name);
+    assert.equal(state.selected, buttons[0], name);
+    assert.equal(status.textContent, TRY_HINT, name);
+  }
+});
+
+test('every edit this module exports asks editsSelection( )', async () => {
+  // a new edit is written here, and is held to Try with the others
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/ui/actions.js', import.meta.url), 'utf8');
+  const bodies = [...src.matchAll(/export function (\w+)\(.*\) \{\n([\s\S]*?)\n\}/g)].map((m) => [m[1], m[2]]);
+  const commits = bodies.filter(([, body]) => /\bcommit\(/.test(body));
+  assert.deepEqual(commits.map(([name]) => name).sort(), ['deleteSelection', 'duplicateSelection', 'moveSelection', 'wrapSelection']);
+  for (const [name, body] of commits) assert.match(body.split('\n')[0], /if \(!editsSelection\(\)\) return;/, name);
+});
+
+test('in Try the clipboard cuts and pastes nothing, and copies as ever', async () => {
+  const { copySelection, pasteSelection, pasteProperties, copyProperties } = await import('../src/ui/edit.js');
+  const buttons = fresh();
+  copyProperties();
+  assert.ok(state.propClipboard);
+  state.mode = 'interact';
+  const before = snapshot();
+  for (const [name, run] of Object.entries({ cut: () => copySelection(true), paste: () => pasteSelection(), pasteProperties: () => pasteProperties() })) {
+    status.textContent = '';
+    await run();
+    assert.equal(snapshot(), before, name);
+    assert.equal(status.textContent, TRY_HINT, name);
+  }
+  // a copy changes nothing, and is no edit
+  state.clipboard = null;
+  copySelection(false);
+  assert.match(state.clipboard, new RegExp(buttons[0]));
+  assert.equal(snapshot(), before);
+});

@@ -15,7 +15,7 @@ import { PANES, onPhone, showPane } from './phone.js';
 import { toXml } from '../xml.js';
 import { fileName } from '../abap.js';
 import { download } from './dom.js';
-import { WRAPPERS, deleteSelection, duplicateSelection, moveSelection, selectParent, wrapSelection } from './actions.js';
+import { WRAPPERS, tryMode, deleteSelection, duplicateSelection, moveSelection, selectParent, wrapSelection } from './actions.js';
 
 
 function commands() {
@@ -28,6 +28,11 @@ function commands() {
     return true;
   });
   const action = (title, run, detail) => list.push({ kind: 'action', title, detail, run });
+  // Try uses the view: what edits the selection is not offered there
+  // (src/ui/actions.js refuses it anyway) - the way back to Edit is, under
+  // the words one would look for
+  const noEdit = tryMode();
+  if (noEdit) action('Switch to Edit', () => $('[data-mode="design"]').click(), 'Try uses the view - delete, duplicate, cut, paste, move and wrap the selection are in Edit');
   action('Show design and code', () => setView('split'));
   // the Export menu, entry for entry (EXPORT_ENTRIES in src/family.js)
   action(EXPORT_ENTRIES.zip, exportZip, 'Export');
@@ -49,23 +54,25 @@ function commands() {
   action('Insert any UI5 control by class name', insertByNameDialog, 'e.g. sap.m.Wizard');
   action('Show design only', () => setView('canvas'));
   action('Show code only', () => setView('code'));
-  action('Paste', pasteSelection, 'Ctrl+V');
+  if (!noEdit) action('Paste', pasteSelection, 'Ctrl+V');
   action('Help', helpDialog, `${KEYS.help} - what the editor does, and its keyboard shortcuts`);
   action('Undo', undo, 'Ctrl+Z');
   action('Redo', redo, 'Ctrl+Shift+Z');
   if (sel && sel.parent) {
     const n = selectedIds().length;
     const what = n > 1 ? `${n} selected controls` : 'selection';
-    action(`Delete ${what}`, () => deleteSelection(), 'Del');
-    action(`Duplicate ${what}`, () => duplicateSelection(), 'Ctrl+D');
     action(`Copy ${what}`, () => copySelection(false), 'Ctrl+C');
-    action(`Cut ${what}`, () => copySelection(true), 'Ctrl+X');
-    action(`Move ${what} up`, () => moveSelection(-1), 'Ctrl+↑');
-    action(`Move ${what} down`, () => moveSelection(1), 'Ctrl+↓');
     action('Select parent', () => selectParent(), 'Alt+↑');
     action('Copy properties', copyProperties, 'to set them on another control');
-    if (state.propClipboard) action(`Paste properties onto ${what}`, pasteProperties, `of ${displayType(state.propClipboard.type)}`);
-    for (const w of WRAPPERS) action(`Wrap ${what} in ${w}`, () => wrapSelection(w));
+    if (!noEdit) {
+      action(`Delete ${what}`, () => deleteSelection(), 'Del');
+      action(`Duplicate ${what}`, () => duplicateSelection(), 'Ctrl+D');
+      action(`Cut ${what}`, () => copySelection(true), 'Ctrl+X');
+      action(`Move ${what} up`, () => moveSelection(-1), 'Ctrl+↑');
+      action(`Move ${what} down`, () => moveSelection(1), 'Ctrl+↓');
+      if (state.propClipboard) action(`Paste properties onto ${what}`, pasteProperties, `of ${displayType(state.propClipboard.type)}`);
+      for (const w of WRAPPERS) action(`Wrap ${what} in ${w}`, () => wrapSelection(w));
+    }
   }
   return list;
 }

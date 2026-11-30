@@ -176,10 +176,16 @@ Also in the editor:
 - **Data**: attributes and fields move up and down (their order is the
   order of the declarations), and *Paste rows…* takes sample rows copied
   from a spreadsheet or CSV - with a header line, the columns go to the
-  fields of the same name, and a new name becomes a new field.
+  fields of the same name, and a new name becomes a new field. A name -
+  an attribute's, a table field's - has a line of its own, as wide as its
+  card.
 - **Try** mode lists the events the view raised, with what the user
   had changed in the model by then - what `on_event` would read. The
-  canvas shows no selection there, and no key edits one.
+  canvas shows no selection there, and nothing edits one: delete,
+  duplicate, cut, paste, move and wrap are refused whoever asks (the keys,
+  the canvas), with a line in the bar; the context menu shows them
+  disabled, and the command palette offers *Switch to Edit* in their
+  place.
 - The editor itself is light, dark or as the system (◐, the last button of
   the bar, with ⛶ for full screen before it). The choice is one for all
   four abap2UI5 tools - set it in the playground and the editor follows;
@@ -194,9 +200,13 @@ Also in the editor:
   the playground checks against too; enter `1.71` (or `1.71.80`) to see the
   view on the oldest release abap2UI5 supports. *Tablet* is 820px to the
   view on any screen: where the canvas has less room, the view is scaled
-  down to fit and the bar says by how much. A theme the canvas's UI5 does
-  not have (Belize on the newer releases) goes back to *Auto*, and says
-  so; a UI5 that does not load (no such version, a wrong URL) is said at
+  down to fit and the bar says by how much. The Theme select offers what
+  the canvas's UI5 has: Horizon from 1.102 on, Belize up to 1.135 (UI5
+  1.136 dropped it), Quartz everywhere - the others are greyed out and say
+  why, as soon as the version is known (a version typed into the field at
+  once, *latest* or a UI5 by URL when the canvas is up). A theme picked
+  before that which the UI5 turns out not to have goes back to *Auto*, and
+  says so; a UI5 that does not load (no such version, a wrong URL) is said at
   once, on the canvas and at the field.
 - The bar says what was last done in one line after the class fields, and
   how many problems there are - a click opens them.
@@ -335,7 +345,7 @@ runtime. Run it when the palette gains a control.
 | `src/diff.js` | The line diff of the *Changes* tab |
 | `src/app.js` | The editor UI: wires the panels and renders them on every change |
 | `src/ui/store.js` | The state, commit( ) with undo and the browser store, selection |
-| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu), context (the context menu), inline (a text edited on the canvas), device (the device width and the zoom of the canvas), preview-url (the address of the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme, phone, first-steps, ui5field, release, tools |
+| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu - and that Try allows none), context (the context menu), inline (a text edited on the canvas), device (the device width and the zoom of the canvas), preview-url (the address of the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme (also which UI5 has which theme), phone, first-steps, ui5field, release, tools |
 | `src/preview/init.js` | The preview frame (a UI5 module) |
 | `tools/` | Dev server, metadata dump, class generation, runtime verification |
 | `test/` | Unit tests, fixtures, the builder model, browser tests |

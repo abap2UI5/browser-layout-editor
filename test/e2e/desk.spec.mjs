@@ -67,6 +67,28 @@ test('the status has room for what was done at 1440px, and its full text in the 
   expect((await box(page, '.appbar')).height).toBeLessThan(60);
 });
 
+test('the bar is one row from 1281px up, with room for the status, and wraps from 1280px down', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => { d.description = 'Customer form, saved'; }));
+  const status = page.locator('#statusText');
+  await expect(status).toHaveText('saved in this browser');
+  for (let width = 1281; width <= 1341; width += 10) {
+    await page.setViewportSize({ width, height: 900 });
+    expect((await box(page, '.appbar')).height, `${width}px`).toBeLessThan(60);
+    // the short line is read in full, and nothing is pushed off the page
+    expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth), `${width}px`).toBe(true);
+    expect((await box(page, '#barStatus')).width, `${width}px`).toBeGreaterThanOrEqual(120);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${width}px`).toBe(width);
+    expect((await box(page, '#btnTheme')).right, `${width}px`).toBeLessThanOrEqual(width);
+  }
+  // below, the bar's right end takes a row of its own, as it did
+  for (const width of [1240, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bar = await box(page, '.appbar');
+    expect(bar.height, `${width}px`).toBeGreaterThan(80);
+    expect((await box(page, '.bar-actions')).top, `${width}px`).toBeGreaterThan((await box(page, '.classfield')).bottom - 4);
+  }
+});
+
 test('the File menu stays on a phone\'s screen', async ({ designer: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [button, menu] of [['#btnFile', '#fileMenu'], ['#btnExport', '#exportMenu']]) {
@@ -198,13 +220,78 @@ test('a UI5 that does not load is said at once, on the canvas and at the UI5 fie
   await expect(page.locator('#ui5version')).toHaveClass(/invalid/);
 });
 
-test('a theme the canvas\'s UI5 does not have falls back in the open', async ({ designer: page }) => {
+// what the Theme select offers, and what it says
+const themes = (page) => page.locator('#theme option').evaluateAll((list) => Object.fromEntries(list.map((o) => [o.value, { off: o.disabled, text: o.textContent }])));
+
+test('@render the Theme select offers the themes the canvas\'s UI5 has, before one is picked', async ({ designer: page }) => {
   const version = await preview(page).locator('html').evaluate(() => window.sap.ui.version);
   const minor = Number(version.split('.')[1]);
-  // Belize left OpenUI5 with the newer releases (seen gone in 1.144)
-  test.skip(minor < 144, `UI5 ${version} may still have Belize`);
+  const offered = await themes(page);
+  const gone = (name) => ({ off: true, text: `${name} (not in UI5 ${version})` });
+  // Horizon came with 1.102, Belize left with 1.136; Auto and Quartz are
+  // on every UI5 the editor runs
+  expect(offered.auto).toEqual({ off: false, text: 'Auto (as the editor)' });
+  expect(offered.sap_fiori_3).toEqual({ off: false, text: 'Quartz Light' });
+  expect(offered.sap_fiori_3_dark).toEqual({ off: false, text: 'Quartz Dark' });
+  expect(offered.sap_horizon).toEqual(minor < 102 ? gone('Horizon') : { off: false, text: 'Horizon' });
+  expect(offered.sap_horizon_dark).toEqual(minor < 102 ? gone('Horizon Dark') : { off: false, text: 'Horizon Dark' });
+  expect(offered.sap_belize).toEqual(minor >= 136 ? gone('Belize') : { off: false, text: 'Belize' });
+  await expect(page.locator('#theme')).toHaveValue('auto');
+  // nothing was said: nothing was picked
+  await expect(page.locator('#statusText')).not.toContainText('theme');
+  // what is offered is there: the canvas takes it and keeps it
+  const pick = minor >= 136 ? 'sap_fiori_3_dark' : 'sap_belize';
+  await page.locator('#theme').selectOption(pick);
+  await waitRendered(page);
+  await expect.poll(() => preview(page).locator('html').evaluate(() => window.sap.ui.getCore().getConfiguration().getTheme())).toBe(pick);
+  await expect(page.locator('#theme')).toHaveValue(pick);
+  expect((await themes(page))[pick].off).toBe(false);
+});
+
+test('a version typed into the UI5 field says at once which themes it has', async ({ designer: page }) => {
+  const version = await preview(page).locator('html').evaluate(() => window.sap.ui.version);
+  test.skip(Number(version.split('.')[1]) < 136, `UI5 ${version} has Belize`);
+  expect((await themes(page)).sap_belize.off).toBe(true);
+  // the canvas with 1.71 never comes up here: the select knows without it
+  await page.route(/\/preview\.html\?ui5=1\.71\.80/, (route) => route.abort());
+  await page.locator('#ui5version').fill('1.71.80');
+  await page.locator('#ui5version').press('Enter');
+  await expect.poll(() => themes(page)).toMatchObject({
+    sap_belize: { off: false, text: 'Belize' },
+    sap_horizon: { off: true, text: 'Horizon (not in UI5 1.71.80)' },
+    sap_horizon_dark: { off: true, text: 'Horizon Dark (not in UI5 1.71.80)' },
+    sap_fiori_3: { off: false },
+  });
+  // "latest" is not known until the canvas says what it runs: all offered
+  // while it loads, Belize withheld again once it is up
+  await page.unroute(/\/preview\.html\?ui5=1\.71\.80/);
+  await page.locator('#ui5version').fill('latest');
+  await page.locator('#ui5version').press('Enter');
+  await expect.poll(async () => (await themes(page)).sap_horizon.off).toBe(false);
+  await waitRendered(page);
+  await expect.poll(async () => (await themes(page)).sap_belize.off).toBe(true);
+});
+
+test('a theme the canvas\'s UI5 does not have falls back in the open', async ({ page, ui5 }) => {
+  // The safety net under the list of themes by version: a theme picked on
+  // an older UI5 and remembered, the canvas started with it before the
+  // editor knew which UI5 it would be.
+  await page.addInitScript(() => {
+    if (window.top !== window || sessionStorage.getItem('dsg-test-once')) return;
+    try {
+      localStorage.clear();
+      localStorage.setItem('abap2ui5-designer:first-steps', 'closed');
+      localStorage.setItem('abap2ui5-designer:prefs', JSON.stringify({ device: '100%', theme: 'sap_belize', themeAuto: 1, ui5: '', view: 'split' }));
+      sessionStorage.setItem('dsg-test-once', '1');
+    } catch { /* fresh context */ }
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  const version = await preview(page).locator('html').evaluate(() => window.sap.ui.version);
+  const minor = Number(version.split('.')[1]);
+  // Belize left OpenUI5 with 1.136
+  test.skip(minor < 136, `UI5 ${version} has Belize`);
   const theme = page.locator('#theme');
-  await theme.selectOption('sap_belize');
   await expect(page.locator('#statusText')).toContainText(`UI5 ${version} has no Belize theme`);
   await expect(theme).toHaveValue('auto');
   await expect(theme.locator('option[value="sap_belize"]')).toBeDisabled();
