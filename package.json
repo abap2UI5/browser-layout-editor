@@ -24,7 +24,7 @@
     "@abap2ui5/node-runtime": "1.150.0",
     "@abaplint/cli": "2.120.142",
     "@abaplint/transpiler-cli": "2.14.33",
-    "@playwright/test": "1.65.0",
+    "@playwright/test": "1.65.2",
     "express": "5.3.0"
   }
 }
