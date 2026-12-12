@@ -1,15 +1,15 @@
 {
-  "note": "What tools/vendor-linter.mjs copied from abap2UI5/linter, at which commit, and the sha256 of every file it wrote. Generated - do not edit.",
-  "repository": "abap2UI5/linter",
-  "commit": "a3768c90d1369e695ffdf46d755f099c9547099e",
+  "note": "What tools/vendor-linter.mjs copied from the installed @abap2ui5/linter, at which version, and the sha256 of every file it wrote. Generated - do not edit.",
+  "package": "@abap2ui5/linter",
+  "version": "0.13.2",
   "files": {
     "src/vendor/linter/chain-write.mjs": {
       "from": "lib/chain-write.mjs",
-      "sha256": "bd0e8bf836eac4098bb34ec7b0cffb161c8c72db77f3b26835111b31b534cfa6"
+      "sha256": "61cbba13106e78ab707cc4b165a4e0fa5dcd349ad2e4bdda09fc7a9264cb593f"
     },
     "src/vendor/linter/builders.mjs": {
       "from": "lib/builders.mjs",
-      "sha256": "6af8f3374ad58ca63fc3c3b4d08f189be323de63d06c4b1885f22315d55e992d"
+      "sha256": "56f45aab4e78c5d95d9169c9735a26627afa8d8f8dff2b4971a978cc049cd04f"
     }
   }
 }

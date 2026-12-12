@@ -1,7 +1,7 @@
 /*
- * VENDORED - do not edit. abap2UI5/linter lib/builders.mjs
- * at commit a3768c90d1369e695ffdf46d755f099c9547099e, copied unchanged by tools/vendor-linter.mjs.
- * Change it upstream, then vendor it again.
+ * VENDORED - do not edit. @abap2ui5/linter 0.13.2 lib/builders.mjs,
+ * copied unchanged by tools/vendor-linter.mjs.
+ * Change it upstream, then move the pin and vendor it again.
  */
 /*
  * builders — the view builder a class is written on.
@@ -47,8 +47,12 @@ export const VIEW_BUILDER = Object.freeze({
   text: 't',
   textFix: 'pass it as a( t = … ), which escapes it as literal text',
   // the class's other public methods (CLASS-METHODS of its PUBLIC SECTION):
-  // what unknown-builder-method accepts beside the verbs and stringify( )
-  statics: ['factory', 'escape_literal'],
+  // what unknown-builder-method accepts beside the verbs and stringify( ).
+  // A literal, because this module imports nothing (chain-write); held to
+  // abap2UI5's manifest (builderStatics, since abap2UI5 8b10409) by
+  // check-upstream. component_path came with abap2UI5 1.151.0 (40e8a073;
+  // a DEV addition in lib/abap2ui5-preview.mjs until the manifest had it).
+  statics: ['factory', 'escape_literal', 'component_path'],
 });
 
 /** Whether `name` is a public INSTANCE method of a builder - a verb or
