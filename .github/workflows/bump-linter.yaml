@@ -48,7 +48,13 @@ jobs:
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         # --save-exact: every dependency here is pinned exactly.
         npm install --save-dev --save-exact "@abap2ui5/linter@$VERSION"
-        if git diff --quiet package.json package-lock.json; then
+        # The chain writer in src/vendor/linter/ is a copy of the pinned
+        # release's (AGENTS.md, Rules): copied from the package just
+        # installed, in the same PR - test/vendor.test.mjs fails on a pin
+        # whose writer differs from the copy, which kept every bump that
+        # changed the writer red when the copy came from a linter checkout.
+        node tools/vendor-linter.mjs
+        if git diff --quiet package.json package-lock.json src/vendor/linter; then
           echo "changed=false" >> "$GITHUB_OUTPUT"
         else
           echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -82,11 +88,14 @@ jobs:
         add-paths: |
           package.json
           package-lock.json
+          src/vendor/linter
         title: 'chore: bump @abap2ui5/linter'
         commit-message: 'chore: bump @abap2ui5/linter to ${{ steps.pin.outputs.version }}'
         body: |
           Weekly move of `@abap2ui5/linter` to the latest version on npm
-          (${{ steps.pin.outputs.version }}). The unit tests, the linter over
+          (${{ steps.pin.outputs.version }}), with its chain writer
+          re-vendored into `src/vendor/linter/` from the installed package
+          (`tools/vendor-linter.mjs`). The unit tests, the linter over
           the generated classes, the run on abap2UI5 and the browser tests
           ran green in the workflow that opened this PR.
 

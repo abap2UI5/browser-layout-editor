@@ -1,7 +1,7 @@
 /*
- * VENDORED - do not edit. abap2UI5/linter lib/chain-write.mjs
- * at commit a3768c90d1369e695ffdf46d755f099c9547099e, copied unchanged by tools/vendor-linter.mjs.
- * Change it upstream, then vendor it again.
+ * VENDORED - do not edit. @abap2ui5/linter 0.13.2 lib/chain-write.mjs,
+ * copied unchanged by tools/vendor-linter.mjs.
+ * Change it upstream, then move the pin and vendor it again.
  */
 /*
  * chain-write — a view tree as the builder chain that builds it.

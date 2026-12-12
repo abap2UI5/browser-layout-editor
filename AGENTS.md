@@ -44,11 +44,14 @@ The product is the generated class. It must:
   extension write with too. `src/abap.js` hands it a tree (`viewTree( )`)
   and never lays out a line of the chain itself. The designer has no build
   step, so the writer is a copy in `src/vendor/linter/`, made by
-  `node tools/vendor-linter.mjs <linter checkout>` and never edited here:
-  a layout change goes into abap2UI5/linter and is vendored again
-  (`npm test` holds the copies to `source.json` and to the pinned linter,
-  which ships the writer from 0.10.0 on - a linter bump whose writer
-  differs fails there until the copy is vendored again).
+  `node tools/vendor-linter.mjs` from the INSTALLED `@abap2ui5/linter`
+  (the release `package.json` pins, after `npm ci`) and never edited here:
+  a layout change goes into abap2UI5/linter, is released, and the pin moves
+  (`npm test` holds the copies to `source.json` and to the pinned linter;
+  a pin moved without re-vendoring fails there). `bump-linter.yaml`
+  re-vendors in the bump's own PR - it used to need a linter checkout it
+  did not have, so every bump whose writer changed went red and none
+  landed.
 - `defaultAgg` is UI5's default aggregation and nothing else, because
   children of the default aggregation are written without a wrapper tag.
   Where a drop should land somewhere else, use `dropAgg`.
@@ -211,7 +214,7 @@ each through a pull request - never move one by hand without its gate.
 
 | | |
 |---|---|
-| `bump-linter.yaml` | Weekly: pins `@abap2ui5/linter` to its latest release behind all four checks |
+| `bump-linter.yaml` | Weekly: pins `@abap2ui5/linter` to its latest release, re-vendors its chain writer (`tools/vendor-linter.mjs`) and opens a PR behind all four checks |
 | `bump-runtime.yaml` | Weekly: pins `@abap2ui5/node-runtime` to its latest release, `@abaplint/transpiler-cli` to the version that release was built with, and names the release in the README ("verified against"), behind `npm test`, `check:abap` and `verify:abap` |
 | `dependabot.yml` | Monthly: the other npm pins and the actions, majors separated |
 
