@@ -95,13 +95,19 @@ test('the bar is one row from 1281px up, with room for the status, and wraps fro
 
 test('the File menu stays on a phone\'s screen', async ({ designer: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const [button, menu] of [['#btnFile', '#fileMenu'], ['#btnExport', '#exportMenu']]) {
+  await page.locator('.phone-more').click();
+  for (const [button, menu] of [['[data-action="file"]', '#fileMenu'], ['#btnExport', '#exportMenu']]) {
     await page.locator(button).click();
     await expect(page.locator(menu)).toBeVisible();
     const m = await box(page, menu);
     expect(m.left).toBeGreaterThanOrEqual(0);
     expect(m.right).toBeLessThanOrEqual(390);
+    if (menu === '#fileMenu') {
+      await page.locator('#btnHelp').click();
+      await expect(page.locator('#dlg')).toBeVisible();
+    }
     await page.keyboard.press('Escape');
+    await expect(page.locator('.phone-sheet')).toBeHidden();
   }
 });
 

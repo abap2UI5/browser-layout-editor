@@ -125,10 +125,38 @@
           <button id="btnCopyXml" role="menuitem">Copy XML view</button>
         </div>
       </div>
+      <button type="button" class="phone-more" aria-label="More actions" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h.1M12 12h.1M19 12h.1"/></svg></button>
       <button id="btnFullscreen" class="ghost icon" title="Full screen" aria-label="Full screen" aria-pressed="false">⛶</button>
       <button id="btnTheme" class="ghost icon" title="Appearance" aria-label="Appearance">◐</button>
     </div>
   </header>
+
+  <dialog class="phone-sheet" aria-labelledby="sheet-title">
+  <div class="sheet-inner">
+    <div class="sheet-heading">
+      <h2 id="sheet-title">Layout Editor</h2>
+      <button type="button" aria-label="Close" data-action="close"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg></button>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" data-action="file"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h7l2 3h9v12H3z"/></svg>File<small>Open / Import</small></button>
+      <button type="button" data-action="btnSaveBrowser"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h15l3 3v15H3zM7 3v6h10V3M7 21v-8h10v8"/></svg>Save as draft</button>
+      <button type="button" data-action="btnRecent"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 8h13v13H8zM3 15V3h12"/></svg>Drafts</button>
+      <hr>
+      <button type="button" data-action="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.8 2.1 1.2 2.8-.8 2 3.6-2 2v2.4l2 2-2 3.6-2.8-.8-2.1 1.2L14 22h-4l-.7-2.8L7.2 18l-2.8.8-2-3.6 2-2v-2.4l-2-2 2-3.6 2.8.8 2.1-1.2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"/></svg>App settings<small id="sheet-class"></small></button>
+      <button type="button" data-action="btnCmd"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 16l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>Command palette</button>
+      <button type="button" data-action="theme"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg>Appearance<small class="sheet-theme"></small></button>
+    </div>
+    <div class="sheet-content"></div>
+    <div id="appSettings" hidden>
+      <label data-field="className">Class name</label>
+      <label data-field="description">Description</label>
+      <label data-field="abapRelease">ABAP release</label>
+      <label data-field="ui5version">UI5 preview version</label>
+      <label data-field="theme">Canvas theme</label>
+      <button type="button" class="primary" data-action="close">Done</button>
+    </div>
+  </div>
+</dialog>
 
   <!-- Below 820px one pane at a time, as the other abap2UI5 tools do on a
        phone: the same pills as their Chat / App / Code. -->
@@ -136,7 +164,7 @@
     <button role="tab" data-pane="drawer" aria-selected="false">Controls</button>
     <button role="tab" data-pane="canvas" aria-selected="true" class="active">Design</button>
     <button role="tab" data-pane="code" aria-selected="false">Code</button>
-    <button role="tab" data-pane="inspector" aria-selected="false">Properties</button>
+    <button role="tab" data-pane="inspector" aria-selected="false" aria-label="Properties">Props</button>
   </nav>
 
   <main class="workspace" id="workspace" data-pane="canvas">
@@ -207,6 +235,7 @@
              UI5 check offers the same ones; filled by src/ui/ui5field.js -->
         <input id="ui5version" list="ui5versions" placeholder="latest" title="UI5 of the preview: a version, e.g. 1.71.80, or the URL of a UI5 of your own (the folder with resources/) - empty: the latest from the OpenUI5 CDN" size="9" spellcheck="false" autocomplete="off">
         <datalist id="ui5versions"></datalist>
+        <button id="btnAppSettings" aria-label="App settings" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 2h4l.7 2.8 2.1 1.2 2.8-.8 2 3.6-2 2v2.4l2 2-2 3.6-2.8-.8-2.1 1.2L14 22h-4l-.7-2.8L7.2 18l-2.8.8-2-3.6 2-2v-2.4l-2-2 2-3.6 2.8.8 2.1-1.2zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"/></svg></button>
       </div>
       <div class="stage-body view-split" id="stageBody">
         <div class="canvas-pane" id="canvasPane">

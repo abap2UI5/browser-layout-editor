@@ -31,6 +31,7 @@ export function showPane(id) {
 
 // `onShow(id)`: a pane came on screen (it may need rendering)
 export function wirePhoneTabs(onShow) {
+  wirePhoneBar();
   const tabs = [...document.querySelectorAll('#phoneTabs [data-pane]')];
   for (const b of tabs) {
     b.addEventListener('click', () => { showPane(b.dataset.pane); onShow(b.dataset.pane); });
@@ -53,4 +54,114 @@ export function wirePhoneTabs(onShow) {
     if (onPhone() && e.target.closest('.ins-item')) { showPane('canvas'); onShow('canvas'); }
   });
   showPane($('#workspace').dataset.pane || 'canvas');
+}
+
+function wirePhoneBar() {
+  const { show, close, menu, actions } = phoneSheet(media, 'Layout Editor');
+  const settings = $('#appSettings');
+  const file = $('#fileMenu');
+  const openSettings = () => show('App settings', settings);
+  // Preserve the actual inputs (including suggestions, validation, undo and
+  // preferences) and put them back in their exact slots at desktop width.
+  const history = $('.history');
+  const slots = [history, ...settings.querySelectorAll('label')].map((item) => {
+    const node = item === history ? history : document.getElementById(item.dataset.field);
+    const desktopLabel = node.labels?.[0];
+    const slot = document.createComment(node.id || 'history');
+    node.before(slot);
+    return () => {
+      if (desktopLabel) desktopLabel.htmlFor = onPhone() ? '' : node.id;
+      if (!onPhone()) slot.after(node);
+      else if (node === history) $('.stage-bar').prepend(history);
+      else item.append(node);
+    };
+  });
+  const arrange = () => {
+    for (const move of slots) move();
+    for (const id of ['btnTools', 'btnExport']) {
+      const trigger = $('#' + id);
+      trigger.setAttribute('aria-haspopup', onPhone() ? 'dialog' : 'menu');
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.nextElementSibling.hidden = true;
+    }
+    file.hidden = true;
+    $('#btnFile').setAttribute('aria-expanded', 'false');
+  };
+  media.addEventListener('change', arrange);
+  arrange();
+  menu($('#btnTools'), $('#toolMenu'), 'abap2UI5');
+  menu($('#btnExport'), $('#exportMenu'), 'Export');
+  $('#btnAppSettings').onclick = openSettings;
+  $('.phone-more').onclick = () => {
+    $('#sheet-class').textContent = $('#className').value;
+    $('.sheet-theme').textContent = document.documentElement.dataset.theme || 'system';
+    for (const action of actions.querySelectorAll('button')) {
+      const source = document.getElementById(action.dataset.action);
+      if (source) action.disabled = source.disabled;
+    }
+    show();
+  };
+  file.addEventListener('click', () => { if (onPhone()) close(); }, true);
+  actions.addEventListener('click', (event) => {
+    const action = event.target.closest('button')?.dataset.action;
+    if (!action) return;
+    if (action === 'settings') return openSettings();
+    if (action === 'file') return show('File', file);
+    close();
+    document.getElementById(action === 'theme' ? 'btnTheme' : action).click();
+  });
+}
+// The sheet borrows live menus so their handlers, disabled states and
+// keyboard shortcuts stay in sync with the desktop toolbar.
+function phoneSheet(media, title) {
+  const sheet = /** @type {HTMLDialogElement} */ (document.querySelector('.phone-sheet'));
+  const actions = /** @type {HTMLElement} */ (sheet.querySelector('.sheet-actions'));
+  const content = /** @type {HTMLElement} */ (sheet.querySelector('.sheet-content'));
+  const heading = /** @type {HTMLElement} */ (sheet.querySelector('h2'));
+  let restore = () => {};
+  const reset = () => {
+    restore();
+    restore = () => {};
+  };
+  const close = () => {
+    sheet.close();
+    reset();
+  };
+  function show(label = title, panel = actions, onClose = () => {}) {
+    reset();
+    heading.textContent = label;
+    actions.hidden = panel !== actions;
+    if (panel !== actions) {
+      const slot = document.createComment('sheet panel');
+      panel.replaceWith(slot);
+      const hidden = panel.hidden;
+      panel.hidden = false;
+      content.append(panel);
+      restore = () => {
+        slot.replaceWith(panel);
+        panel.hidden = hidden;
+        onClose();
+      };
+    }
+    if (!sheet.open) sheet.showModal();
+    else sheet.querySelector('button')?.focus();
+    sheet.scrollTop = 0;
+  }
+  function menu(trigger, panel, label) {
+    trigger.addEventListener('click', (event) => {
+      if (!media.matches) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      show(label, panel);
+    }, true);
+    panel.addEventListener('click', (event) => {
+      if (sheet.open && event.target.closest('button,a')) close();
+    });
+  }
+  sheet.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
+  sheet.addEventListener('click', (event) => {
+    if (event.target === sheet || (event.target instanceof Element && event.target.closest('[data-action="close"]'))) close();
+  });
+  media.addEventListener('change', close);
+  return { show, close, menu, actions };
 }

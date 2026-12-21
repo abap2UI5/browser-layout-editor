@@ -35,7 +35,7 @@ test('on a phone one pane at a time: Controls, Design, Code, Properties', async 
   await page.setViewportSize({ width: 390, height: 844 });
   const tabs = page.locator('#phoneTabs');
   await expect(tabs).toBeVisible();
-  await expect(tabs.getByRole('tab')).toHaveText(['Controls', 'Design', 'Code', 'Properties']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Controls', 'Design', 'Code', 'Props']);
   await expect(tabs.getByRole('tab', { name: 'Design' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#canvasPane')).toBeVisible();
   await expect(page.locator('#drawer')).toBeHidden();
@@ -64,6 +64,21 @@ test('on a phone one pane at a time: Controls, Design, Code, Properties', async 
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(tabs).toBeHidden();
   for (const id of ['#drawer', '#canvasPane', '#inspector']) await expect(page.locator(id)).toBeVisible();
+});
+
+test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.locator('#btnAppSettings').click();
+  const field = page.locator('#appSettings #className');
+  await field.fill('ZCL_MOBILE');
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('.phone-more').click();
+  await expect(page.locator('#sheet-class')).toHaveText('ZCL_MOBILE');
+  await page.locator('[data-action="settings"]').click();
+  await expect(field).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('.phone-sheet')).toBeHidden();
+  await expect(page.locator('.appbar #className')).toHaveValue('ZCL_MOBILE');
 });
 
 test('the status in the bar says what was done, and names the problems', async ({ designer: page }) => {

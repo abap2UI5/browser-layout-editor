@@ -37,7 +37,12 @@ import { showFirstSteps, closeFirstSteps } from './ui/first-steps.js';
 // every menu closes the others when it opens - and says so to a screen reader
 const menus = [];
 function wireMenu(button, menu) {
-  const close = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  // On phones the dialog owns dismissal, including Escape and focus return.
+  const close = () => {
+    if (onPhone()) return;
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  };
   menus.push(close);
   button.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -49,7 +54,7 @@ function wireMenu(button, menu) {
   menu.addEventListener('click', close);
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) close(); });
   // Escape closes the menu and gives the focus back to its button
-  const onEscape = (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); button.focus(); } };
+  const onEscape = (e) => { if (!onPhone() && e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); button.focus(); } };
   menu.addEventListener('keydown', onEscape);
   button.addEventListener('keydown', onEscape);
 }
