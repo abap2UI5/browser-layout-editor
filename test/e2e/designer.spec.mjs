@@ -556,6 +556,7 @@ test('the Export menu carries the entries of every abap2UI5 tool, and hands the 
 test('the project menu lists all sections, this one marked', async ({ designer: page }) => {
   await page.locator('#btnTools').click();
   const links = page.locator('#toolMenu a');
+  await expect(page.locator('#toolMenu a[target="_self"]')).toHaveCount(10);
   expect(await links.locator('b').allTextContents()).toEqual(['Home', 'For developers', 'For managers', 'For architects', 'Samples', 'Addons & Tools', 'Playground', 'Layout Editor', 'AI App Builder', 'AI Agent']);
   await expect(links.nth(7)).toHaveAttribute('aria-current', 'page');
   expect(await links.nth(8).getAttribute('href')).toBe('https://abap2ui5.github.io/browser-playground/ai/');

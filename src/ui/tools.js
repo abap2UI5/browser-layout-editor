@@ -13,10 +13,7 @@ export function fillToolMenu() {
     ...PROJECTS.map((t) => {
       const href = !t.id ? t.href : t.id === HERE ? './' : toolUrl(t.id, PLAYGROUND_ROOT);
       const a = h('a', { href, 'data-tool': t.id }, projectIcon(t.icon), h('b', { text: t.name }));
-      if (t.id && t.id !== HERE) {
-        a.target = '_blank';
-        a.rel = 'noopener';
-      }
+      a.target = '_self';
       if (t.id === HERE) {
         a.setAttribute('aria-current', 'page');
         // the tool on screen: going to it again would only reload the editor
