@@ -553,12 +553,12 @@ test('the Export menu carries the entries of every abap2UI5 tool, and hands the 
   }
 });
 
-test('the tool menu lists the four abap2UI5 tools, this one marked', async ({ designer: page }) => {
+test('the project menu lists all sections, this one marked', async ({ designer: page }) => {
   await page.locator('#btnTools').click();
   const links = page.locator('#toolMenu a');
-  expect(await links.locator('b').allTextContents()).toEqual(['Playground', 'Layout Editor', 'AI App Builder', 'AI Agent']);
-  await expect(links.nth(1)).toHaveAttribute('aria-current', 'page');
-  expect(await links.nth(2).getAttribute('href')).toBe('https://abap2ui5.github.io/browser-playground/ai/');
+  expect(await links.locator('b').allTextContents()).toEqual(['Home', 'For developers', 'For managers', 'For architects', 'Samples', 'Addons & Tools', 'Playground', 'Layout Editor', 'AI App Builder', 'AI Agent']);
+  await expect(links.nth(7)).toHaveAttribute('aria-current', 'page');
+  expect(await links.nth(8).getAttribute('href')).toBe('https://abap2ui5.github.io/browser-playground/ai/');
 });
 
 test('Ctrl+S keeps the design as a draft in this browser, never a download', async ({ designer: page }) => {

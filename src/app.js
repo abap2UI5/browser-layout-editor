@@ -190,7 +190,7 @@ function wire() {
   });
   wireMenu($('#btnFile'), $('#fileMenu'));
   wireMenu($('#btnExport'), $('#exportMenu'));
-  // the menu of the four abap2UI5 tools behind the tool's name; the one on
+  // the project menu behind the tool's name; the one on
   // screen is not opened again - that would only reload the editor
   fillToolMenu();
   wireMenu($('#btnTools'), $('#toolMenu'));
