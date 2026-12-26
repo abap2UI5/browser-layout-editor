@@ -41,7 +41,9 @@ async function post(sFront) {
   return body;
 }
 
-const viewOf = (body) => (body.S_FRONT?.S_ACTION?.T_SYSTEM ?? []).find((a) => a[0] === 'VIEW_SLOTS' && a[1] === 'display' && a[2] === 'MAIN')?.[3];
+// wire protocol 3 (abap2UI5 1.151 on): the views are S_FRONT.VIEWS by slot,
+// the app's follow-up actions S_FRONT.ACTIONS
+const viewOf = (body) => body.S_FRONT?.VIEWS?.MAIN?.XML;
 // abap2UI5 wires an event as .eB(['NAME']), the designer's preview as
 // .onEvent('NAME') - the same event, so both become EVENT(NAME)
 const events = (xml) => xml.replace(/"\.eB\(\['([A-Z0-9_]+)'\]\)"/g, '"EVENT($1)"').replace(/"\.onEvent\('([A-Z0-9_]+)'\)"/g, '"EVENT($1)"');
@@ -60,7 +62,7 @@ for (const [id, d] of designs) {
     for (const ev of collectEvents(d)) {
       const res = await post({ ID: draft, EVENT: ev });
       draft = res.S_FRONT.ID;
-      const text = JSON.stringify(res.S_FRONT?.S_ACTION ?? {});
+      const text = JSON.stringify(res.S_FRONT?.ACTIONS ?? []);
       assert.ok(text.includes(`${ev} - implement me in on_event`), `event ${ev} reached on_event: ${text.slice(0, 300)}`);
     }
     console.log(`ok   ${id} (${d.className}): view, model and ${collectEvents(d).length} event(s)`);
