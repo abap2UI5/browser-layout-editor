@@ -12,7 +12,7 @@ import { prepareAbap } from '@abap2ui5/linter/reconstruct';
 import { allDesigns, allDesigns702 } from './fixtures.mjs';
 import { generateClass } from '../src/abap.js';
 import { toXml } from '../src/xml.js';
-import { createDesign, createNode, insertNode, validate, walk, aggNames, clone, duplicateNode, renameAttribute } from '../src/model.js';
+import { createDesign, createNode, insertNode, validate, walk, aggNames, clone, duplicateNode, renameAttribute, removeNode, copyKeptAbap, newId, attributeUsage } from '../src/model.js';
 import { fromClass, classReport, classSource, generateClassSource, classFiles, readViewChain, readPublicSection, readSeeds, sourceUrl, repoClassUrl, maskSource, problems } from '../src/clas.js';
 
 const SAMPLE = new URL('./fixtures/z2ui5_cl_smp_app_493.clas.abap', import.meta.url);
@@ -818,4 +818,147 @@ test('a text field literal loses its trailing blanks as ABAP drops them, and a c
   assert.deepEqual(page.aggs.content[0].props.text, { m: 's', v: 'ab c' });
   assert.equal(classReport().comments, 2);
   assert.equal(fromClass(appClass('', chain.replace('* the title: a comment line\n', '').replace(' " the text', '')), createDesign()) && classReport().comments, 0);
+});
+
+for (const release of ['', '702']) {
+  test(`an expression over lines that binds an attribute comes back as it was written (${release || '7.40'})`, () => {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 'count', type: 'int', value: '5' }, { name: 't_rows', type: 'table', fields: [{ name: 'NAME', type: 'string' }], rows: [] }];
+    const text = createNode('Text');
+    insertNode(d, text, d.root.aggs.content[0].id);
+    // a line break on both sides of the path: on 7.40 a template on both sides of the call
+    text.props.text = { m: 'x', v: '{=\n  ${/COUNT} > 1\n}' };
+    text.props.visible = { m: 'x', v: '{= ${/T_ROWS/length} > 0 }' };
+    const src = generateClass(d);
+    assert.ok(src.includes('client->_bind_path( count )') && src.includes('client->_bind_path( t_rows )'), src);
+    const back = fromClass(src, createDesign());
+    assert.deepEqual(classReport().kept, []);
+    let got;
+    walk(back.root, (n) => { if (n.type === 'Text' && n.props.visible) got = n.props; return true; });
+    assert.deepEqual(got.text, text.props.text);
+    assert.deepEqual(got.visible, text.props.visible);
+    assert.equal(generateClassSource(back), src);
+    // a path below the attribute is a use of it; /count is another path
+    assert.equal(attributeUsage(d, 't_rows'), 1);
+    text.props.text = { m: 'x', v: '{= ${/count} > 1 }' };
+    assert.equal(attributeUsage(d, 'count'), 0);
+    assert.ok(!generateClass(d).includes('_bind_path( count )'));
+  });
+}
+
+test('a class that holds its client under another name gets no client-> written into its view', () => {
+  const src = `CLASS zcl_mo DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+    DATA count TYPE i.
+    DATA title TYPE string.
+  PROTECTED SECTION.
+    DATA mo_client TYPE REF TO z2ui5_if_client.
+    METHODS view_display.
+  PRIVATE SECTION.
+ENDCLASS.
+
+CLASS zcl_mo IMPLEMENTATION.
+  METHOD z2ui5_if_app~main.
+    mo_client = client.
+    view_display( ).
+  ENDMETHOD.
+
+  METHOD view_display.
+${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->a( n = \`title\` v = \`{/TITLE}\`
+                )->tag( \`StepInput\`
+                    )->a( n = \`value\` v = mo_client->_bind( count )
+                )->tag( \`Text\`
+                    )->a( n = \`text\`    v = \`a/b\`
+                    )->a( n = \`visible\` v = \`{= \${/COUNT} > 1 }\` ).
+    mo_client->view_display( view->stringify( ) ).
+  ENDMETHOD.
+ENDCLASS.
+`;
+  const d = fromClass(src, createDesign());
+  // the paths stay the literals they were - and a text with a slash a text of the design
+  assert.deepEqual(classReport().kept.map((k) => `${k.control}.${k.attr} = ${k.abap}`), ['Page.title = `{/TITLE}`', 'StepInput.value = mo_client->_bind( count )', 'Text.visible = `{= ${/COUNT} > 1 }`']);
+  const page = d.root.aggs.content[0];
+  assert.deepEqual(page.aggs.content[1].props.text, { m: 's', v: 'a/b' });
+  const out = classSource(d).source;
+  assert.ok(!/\bclient->_bind/.test(out.replace(/mo_client->/g, '')), out);
+  assert.deepEqual(problems(d).filter((p) => p.level === 'error'), []);
+  // a binding set in the editor would be written with client->: said, with the control
+  page.aggs.content[1].props.text = { m: 'b', v: 'title' };
+  const errors = problems(d).filter((p) => p.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].text, /no `client`/);
+  assert.equal(errors[0].node, page.aggs.content[1].id);
+  // the same literals in a class that has its client: bindings of the design
+  const own = fromClass(src.replace(/mo_client->/g, 'client->').replace('    mo_client = client.\n', '').replace('    view_display( ).', '    me->client = client.\n    view_display( ).').replace('DATA mo_client', 'DATA client'), createDesign());
+  assert.deepEqual(own.root.aggs.content[0].props.title, { m: 'b', v: 'title' });
+  assert.deepEqual(classReport().kept, []);
+});
+
+test('a renamed class is renamed in the expression of a template too, and a message class of its name is not', () => {
+  const src = selfNaming().replace('      DATA(lv_name) = zcl_self=>c_name.\n', '      DATA(lv_name) = |{ zcl_self=>c_name } of zcl_self: { COND string( WHEN 1 = 1 THEN zcl_self=>c_name ) }|.\n      MESSAGE e001(zcl_self) INTO lv_name.\n');
+  const d = fromClass(src, createDesign());
+  d.className = 'ZCL_OTHER';
+  const out = classSource(d).source;
+  assert.ok(out.includes('|{ zcl_other=>c_name } of zcl_self: { COND string( WHEN 1 = 1 THEN zcl_other=>c_name ) }|'), out);
+  assert.ok(out.includes('MESSAGE e001(zcl_self)'), out);
+});
+
+test('a kept attribute under a prefix of the class: compared and written under the prefix the view declares', () => {
+  const chain = (attr) => [
+    viewHead.replace(' ).', ''),
+    '            )->a( n = `xmlns:c` v = `sap.ui.core`',
+    '            )->a( n = `xmlns:m` v = `sap.m`',
+    '            )->ele( `Page`',
+    '                )->tag( `Text`',
+    `                    )->a( ${attr} ).`,
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const pub = '    DATA: BEGIN OF ms_data,\n            title TYPE string,\n          END OF ms_data.';
+  // a binding the design does not write, on a prefixed attribute: kept, under the design's prefix
+  let d = fromClass(appClass(pub, chain('n = `c:foo` v = client->_bind( ms_data-title )')), createDesign());
+  assert.deepEqual(classReport().kept.map((k) => `${k.attr} = ${k.abap}`), ['core:foo = client->_bind( ms_data-title )']);
+  let out = generateClassSource(d);
+  assert.ok(out.includes('n = `core:foo` v = client->_bind( ms_data-title )'), out);
+  assert.ok(!out.includes('MS_DATA/TITLE'), out);
+  // the namespace the view writes without a prefix keeps the author's, declared
+  d = fromClass(appClass('', chain('n = `m:busy` v = lv_busy').replace(viewHead.replace(' ).', ''), `    DATA(lv_busy) = \`true\`.\n${viewHead.replace(' ).', '')}`)), createDesign());
+  out = generateClassSource(d);
+  assert.ok(/n = `xmlns:m` +v = `sap\.m`/.test(out) && out.includes('n = `m:busy` v = lv_busy'), out);
+  assert.ok(!out.includes('`:busy`'), out);
+  assert.equal(generateClassSource(fromClass(out, createDesign())), out, 'and stable from there');
+});
+
+test('a control that was cut comes back with its id, a copy beside its original without', () => {
+  const chain = [
+    viewHead.replace(' ).', ''),
+    '            )->ele( `Page`',
+    '                )->tag( `Button`',
+    '                    )->a( n = `id` v = `btnSave`',
+    '                    )->a( n = `press` v = client->_event( `save` ) ).',
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const d = fromClass(appClass('', chain), createDesign());
+  const page = d.root.aggs.content[0];
+  const button = page.aggs.content[0];
+  const kept = { [button.id]: clone(d.abap.raw[button.id]) };
+  removeNode(d, button.id);
+  const paste = () => {
+    const copy = clone(button);
+    copy.id = newId();
+    insertNode(d, copy, page.id);
+    copyKeptAbap(d, kept, new Map([[button.id, copy.id]]));
+  };
+  paste();
+  let out = classSource(d).source;
+  assert.equal(out.match(/n = `id` +v = `btnSave`/g).length, 1, out);
+  assert.equal(out.match(/client->_event\( `save` \)/g).length, 1, out);
+  // pasted once more: the id is taken
+  paste();
+  out = classSource(d).source;
+  assert.equal(out.match(/n = `id` +v = `btnSave`/g).length, 1, out);
+  assert.equal(out.match(/client->_event\( `save` \)/g).length, 2, out);
 });

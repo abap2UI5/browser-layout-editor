@@ -53,7 +53,7 @@
 // class shows - a line longer than ABAP takes.
 
 import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf, longLines, valueOperand, MAX_LINE } from './abap.js';
-import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr } from './xml.js';
+import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr, namespaceUri } from './xml.js';
 import { collectEvents, tableTypes, typeName, clone, walk, validate, previewModel, checkEventName, prefixFor } from './model.js';
 
 // ------------------------------------------------------------- scanning
@@ -435,7 +435,9 @@ function attrValue(attr) {
   if (ev) return checkEventName(literalText(ev[1])) ? null : { event: literalText(ev[1]) };
   const bind = bindPath(raw);
   if (bind) return { xml: `{${bind}}` };
-  if (raw[0] === '|' && raw[raw.length - 1] === '|') return templateText(raw.slice(1, -1));
+  // one template, whole - `|a| && x && |b|` starts and ends like one, and is
+  // a concatenation
+  if (raw[0] === '|' && closingTemplate(raw, 0) === raw.length) return templateText(raw.slice(1, -1));
   return concatBindText(raw);
 }
 
@@ -532,58 +534,70 @@ function keptAs(a) {
   return { name: a.name, key: a.key, abap: oneLine(a.raw), ...(lines ? { lines } : {}) };
 }
 
+// maskSource( ), with the expressions a string template embeds ({ ... })
+// as the code they are: what a template computes is ABAP like any other,
+// only the text around it is a literal
+export function maskCode(source) {
+  const mask = maskSource(source).split('');
+  let at = 0;
+  while (at < source.length) {
+    const ch = source[at];
+    if (mask[at] !== '\x01') { at += 1; continue; }
+    if (ch !== '|') { at = Math.max(at + 1, closingQuote(source, at, ch)); continue; }
+    const end = closingTemplate(source, at);
+    let i = at + 1;
+    while (i < end - 1) {
+      if (source[i] === '\\') { i += 2; continue; }
+      if (source[i] !== '{') { i += 1; continue; }
+      // to the brace that closes the expression: not one in a literal or
+      // in a template inside it
+      let close = i + 1;
+      while (close < end - 1 && source[close] !== '}') {
+        const c = source[close];
+        close = c === "'" || c === '`' ? closingQuote(source, close, c) : c === '|' ? closingTemplate(source, close) : close + 1;
+      }
+      const inner = maskCode(source.slice(i + 1, close));
+      for (let k = 0; k < inner.length; k++) mask[i + 1 + k] = inner[k];
+      i = close + 1;
+    }
+    at = Math.max(at + 1, end);
+  }
+  return mask.join('');
+}
+
 // the attributes ABAP binds: the paths of its client->_bind( ),
 // _bind_path( ) and _bind_edit( ) calls - those in the expressions a
 // string template embeds too -, sorted; null when one of them is a call the
 // editor does not read
 function boundPaths(abap) {
+  const mask = maskCode(abap);
   const paths = [];
-  return scan(abap) ? paths.sort().join(' ') : null;
-
-  function scan(src) {
-    const mask = maskSource(src);
-    for (const m of mask.matchAll(/client->_bind\w*\(/gi)) {
-      const close = closingParen(mask, m.index + m[0].length - 1, mask.length);
-      if (close < 0) return false;
-      const call = src.slice(m.index, close + 1);
-      const path = bindPath(call, true) || bindPath(call, false);
-      if (!path) return false;
-      paths.push(path);
-    }
-    // the mask holds a template as one literal: its expressions are read here
-    let at = 0;
-    while (at < src.length) {
-      const ch = src[at];
-      // a comment (blank on the mask)
-      if (mask[at] === ' ' && ch !== ' ') { at += 1; continue; }
-      if (ch === "'" || ch === '`') { at = closingQuote(src, at, ch); continue; }
-      if (ch === '|') {
-        const end = closingTemplate(src, at);
-        if (!embedded(src.slice(at + 1, end - 1))) return false;
-        at = end;
-        continue;
-      }
-      at += 1;
-    }
-    return true;
+  for (const m of mask.matchAll(/client->_bind\w*\(/gi)) {
+    const close = closingParen(mask, m.index + m[0].length - 1, mask.length);
+    if (close < 0) return null;
+    const call = abap.slice(m.index, close + 1);
+    const path = bindPath(call, true) || bindPath(call, false);
+    if (!path) return null;
+    paths.push(path);
   }
+  return paths.sort().join(' ');
+}
 
-  function embedded(body) {
-    let at = 0;
-    while (at < body.length) {
-      if (body[at] === '\\') { at += 2; continue; }
-      if (body[at] === '{') {
-        let depth = 1;
-        let end = at + 1;
-        while (end < body.length && depth) { if (body[end] === '{') depth += 1; else if (body[end] === '}') depth -= 1; end += 1; }
-        if (!scan(body.slice(at + 1, end - 1))) return false;
-        at = end;
-        continue;
-      }
-      at += 1;
-    }
-    return true;
+// Whether `client` is a name the method that builds the view can use: the
+// method is main (its parameter), or it calls client-> itself. A class that
+// holds its client under another name (mo_client) has none - and a
+// client->_bind( ) written into its chain would not compile
+let scopeOf = { source: null, at: -1, client: true };
+function clientInScope(source, at) {
+  if (scopeOf.source !== source || scopeOf.at !== at) {
+    const mask = maskCode(source);
+    let from = -1;
+    for (const m of mask.slice(0, at).matchAll(/\bMETHOD\s+(\S+?)\s*\./gi)) from = m.index;
+    const end = /\bENDMETHOD\b/i.exec(mask.slice(at));
+    const body = from < 0 ? '' : mask.slice(from, end ? at + end.index : mask.length);
+    scopeOf = { source, at, client: from < 0 || /^METHOD\s+z2ui5_if_app~main\b/i.test(body) || /\bclient->/i.test(body) };
   }
+  return scopeOf.client;
 }
 
 function chainToXml(root, raw, dropped) {
@@ -623,8 +637,10 @@ function chainToXml(root, raw, dropped) {
         attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
         // a value ABAP computes - a client->_bind...( ) in it: it stays in
         // the design only when the design writes those calls again
-        // (fromClass), else it is kept as ABAP like the ones above
-        if (a.text === undefined && a.key !== 'b') bound.push(keptAs(a));
+        // (fromClass), else it is kept as ABAP like the ones above. And a
+        // literal that names a path stays a value of the design only where
+        // the design may write client-> for it
+        if (a.key !== 'b' && (a.text === undefined || a.text.includes('/'))) bound.push({ ...keptAs(a), literal: a.text !== undefined });
       }
     }
     if (kept.length || bound.length) { attrs.push(`${RAW_MARK}="${raw.length}"`); raw.push({ control: tag, attrs: kept, bound }); }
@@ -1006,31 +1022,45 @@ export function fromClass(source, base) {
   // Data tab has not, a path in a binding the editor takes for text - would
   // go out as a literal path, and the class would no longer send the data:
   // it is kept as ABAP
+  // A prefixed attribute carries the prefix its author gave the namespace;
+  // the design - and the view that is written - has its own for it (the
+  // catalogue's `core`, whatever the class called it): the name the
+  // attribute has there. A namespace the design writes without a prefix
+  // (sap.m) keeps the author's, declared beside it
+  const uriOf = {};
+  for (const a of chain.root.attrs) if (/^xmlns:/.test(a.name) && a.text !== undefined) uriOf[a.name.slice(6)] = a.text;
+  const designName = (name) => {
+    const colon = name.indexOf(':');
+    const uri = colon < 0 ? undefined : uriOf[name.slice(0, colon)];
+    if (!uri) return name;
+    let prefix = prefixFor(design, uri, name.slice(0, colon));
+    if (!prefix) {
+      prefix = name.slice(0, colon);
+      while (namespaceUri(design, prefix) !== undefined && namespaceUri(design, prefix) !== uri) prefix += '_';
+      design.namespaces[prefix] = uri;
+    }
+    return `${prefix}:${name.slice(colon + 1)}`;
+  };
+  const client = clientInScope(src, chain.start);
   walk(design.root, (n) => {
     const r = boundById[n.id];
     for (const b of r ? r.bound : []) {
-      const value = n.props[b.name];
-      const same = value && ['b', 'x'].includes(value.m) && boundPaths(valueOperand(value, design)) === boundPaths(b.abap);
-      if (same) continue;
-      delete n.props[b.name];
+      const name = designName(b.name);
+      const value = n.props[name];
+      const writes = value && ['b', 'x'].includes(value.m) ? boundPaths(valueOperand(value, design)) : '';
+      // a literal: the design's to write, bindings and all - unless the
+      // class has no `client` there to bind with
+      if (b.literal ? client || !writes : value && writes === boundPaths(b.abap)) continue;
+      delete n.props[name];
+      delete b.literal;
       r.attrs.push(b);
       rawById[n.id] = r.attrs;
     }
     return true;
   });
-  // A prefixed attribute that is kept carries the prefix its author gave
-  // the namespace; the view that is written declares the design's prefix
-  // for it (the catalogue's `core`, whatever the class called it) - the
-  // attribute follows, or it would name a prefix nothing declares
-  const uriOf = {};
-  for (const a of chain.root.attrs) if (/^xmlns:/.test(a.name) && a.text !== undefined) uriOf[a.name.slice(6)] = a.text;
-  for (const list of Object.values(rawById)) {
-    for (const a of list) {
-      const colon = a.name.indexOf(':');
-      const uri = colon < 0 ? undefined : uriOf[a.name.slice(0, colon)];
-      if (uri) a.name = `${prefixFor(design, uri, a.name.slice(0, colon))}:${a.name.slice(colon + 1)}`;
-    }
-  }
+  // a kept attribute under the prefix the written view declares - or it
+  // would name a prefix nothing declares
+  for (const list of Object.values(rawById)) for (const a of list) a.name = designName(a.name);
   const kept = raws.flatMap((r) => r.attrs.map((a) => ({ control: r.control, attr: a.name, abap: a.abap })));
   // what the view's report counted of the values that are now kept as ABAP
   const viewReport = importReport();
@@ -1273,6 +1303,11 @@ export function problems(design) {
     issues.push({ level: 'error', text: `The class cannot be written: ${err.message}` });
     return issues;
   }
+  if (design.abap && design.abap.source && !clientInScope(design.abap.source, design.abap.chain.start)) {
+    const mask = maskCode(written.source).split('\n');
+    const nodes = new Set(mask.flatMap((line, i) => (written.nodeIds[i] && /\bclient->/i.test(line) ? [written.nodeIds[i]] : [])));
+    for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
+  }
   if (design.abap && design.abap.source) {
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
   }
@@ -1286,17 +1321,19 @@ export function problems(design) {
 // The class under its new name - only when the name differs, and in the
 // case the author wrote it: `CLASS old DEFINITION` and `CLASS old
 // IMPLEMENTATION`, and every other place the class names itself
-// (NEW old( ), old=>c_name, TYPE REF TO old, CAST old( ... )). Comments and
-// literals stay as they are: a name in a text is not the editor's to change
+// (NEW old( ), old=>c_name, TYPE REF TO old, CAST old( ... ) - in the
+// expression of a string template too). Comments and literals stay as they
+// are: a name in a text is not the editor's to change
 function renameClass(source, className) {
-  const mask = maskSource(source);
+  const mask = maskCode(source);
   const defM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(mask);
   if (!defM) return source;
   const from = defM[1].toLowerCase();
   const to = className.toLowerCase();
   if (from === to) return source;
-  // the whole name, and not a component or a member of that name (x-old, x->old)
-  const re = new RegExp(`(?<![\\w/>~-])${from.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\w/])`, 'gi');
+  // the whole name, and not a component or a member of that name (x-old,
+  // x->old), nor a message class in MESSAGE e001(old)
+  const re = new RegExp(`(?<![\\w/>~(-])${from.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\w/])`, 'gi');
   let out = '';
   let last = 0;
   for (const m of mask.matchAll(re)) {

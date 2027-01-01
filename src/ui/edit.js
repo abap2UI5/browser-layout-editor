@@ -199,9 +199,10 @@ export function newAttributeFor(d, nodeId, p, def) {
 // the editor's own copy covers a browser that refuses to read the clipboard
 const CLIP_MARK = 'abap2ui5-designer:node';
 // The ABAP an opened class keeps on the copied controls (design.abap.raw),
-// for a paste of this very copy: it stays in this editor and never goes to
-// the system clipboard - text pasted from elsewhere brings no ABAP into a
-// class
+// for a paste of this very copy into that very class: it stays in this
+// editor and never goes to the system clipboard - text pasted from
+// elsewhere brings no ABAP into a class, and ABAP of one class (its
+// variables, its attributes) none into another
 let clipKept = null;
 
 export function copySelection(cut) {
@@ -226,7 +227,7 @@ export function copySelection(cut) {
   if (raw) {
     const kept = {};
     for (const n of nodes) walk(n, (x) => { if (raw[x.id]) kept[x.id] = clone(raw[x.id]); return true; });
-    if (Object.keys(kept).length) clipKept = { text, raw: kept };
+    if (Object.keys(kept).length) clipKept = { text, raw: kept, source: state.design.abap.source };
   }
   try { navigator.clipboard.writeText(text).catch(() => {}); } catch { /* no clipboard */ }
   if (cut) {
@@ -270,6 +271,7 @@ function pasteNodes(onId, place, text = state.clipboard) {
     return f;
   });
   const ids = [];
+  let left = false;
   commit((d) => {
     // the nodes under this design's prefixes - the namespaces only stay
     // when the paste does
@@ -289,9 +291,13 @@ function pasteNodes(onId, place, text = state.clipboard) {
       ids.push(insertNode(d, f, t.parentId, t.agg, index));
       if (index != null) index += 1;
     }
-    if (clipKept && clipKept.text === text) copyKeptAbap(d, clipKept.raw, newIds);
+    if (clipKept && clipKept.text === text) {
+      if (d.abap && d.abap.source === clipKept.source) copyKeptAbap(d, clipKept.raw, newIds);
+      else left = true;
+    }
     return ids[ids.length - 1];
   });
+  if (left && ids.length) toast('Pasted without the ABAP its class kept on it - that belongs to the class it was copied from');
   if (ids.length > 1 && findNode(state.design.root, ids[0])) selectMany(ids);
 }
 

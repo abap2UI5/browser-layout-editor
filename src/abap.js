@@ -197,7 +197,7 @@ function textPieces(s, width, release) {
 // The path of an attribute in a ƒx value, as attributeUsage( ) of
 // src/model.js finds it: /NAME after a brace, a quote, `$`, a colon or a
 // blank - {/NAME}, {= ${/NAME} }, {path:'/NAME'}
-const EXPR_PATH = /([{'"$:\s])\/([A-Za-z0-9_]+)(?![\w/])/g;
+const EXPR_PATH = /([{'"$:\s])\/([A-Za-z0-9_]+)(?!\w)/g;
 
 // A ƒx value as the operands of one `v =`: text, and for every path of an
 // attribute of the class client->_bind_path( name ) in its place. The call

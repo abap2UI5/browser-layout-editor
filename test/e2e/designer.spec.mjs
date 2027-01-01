@@ -700,6 +700,19 @@ ENDCLASS.
   });
   await page.evaluate(() => window.designer.pasteSelection());
   await expect.poll(async () => (await written()).split('client->_bind( ms_head-name )').length - 1).toBe(2);
+  // pasted into another class, the control comes without it: ms_head is the first class's
+  await page.locator('#btnFile').click();
+  await page.locator('#btnOpenClass').click();
+  await page.locator('#dlg textarea').fill(source.replace(/zcl_keep/g, 'zcl_other').replace(/ms_head/g, 'ms_mine'));
+  await page.locator('#dlg').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#dlg')).toContainText('Opened ZCL_OTHER');
+  await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+  const inputs = () => page.evaluate(() => window.designer.state.design.root.aggs.content[0].aggs.content.length);
+  expect(await inputs()).toBe(2);
+  await page.evaluate(() => { window.designer.select(window.designer.state.design.root.aggs.content[0].id); });
+  await page.evaluate(() => window.designer.pasteSelection());
+  await expect.poll(inputs).toBe(3);
+  expect(await written()).not.toContain('ms_head');
 });
 
 test('a field deleted on the Data tab takes its values with it', async ({ designer: page }) => {

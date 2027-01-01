@@ -449,8 +449,15 @@ export function duplicateNode(design, id) {
 // in `raw` - all but an `id`, which a view has once
 export function copyKeptAbap(design, raw, ids) {
   if (!raw || !design.abap || !design.abap.raw) return;
+  // the ids the view has: those kept on the controls that are in it
+  const copies = new Set(ids.values());
+  const inView = new Set();
+  walk(design.root, (n) => { if (!copies.has(n.id)) inView.add(n.id); return true; });
+  const taken = new Set(Object.entries(design.abap.raw).filter(([id]) => inView.has(id)).flatMap(([, kept]) => kept.filter((a) => a.name === 'id').map((a) => a.abap)));
   for (const [was, now] of ids) {
-    const own = (raw[was] || []).filter((a) => a.name !== 'id');
+    // a control that was cut comes back with its id; a copy beside its
+    // original comes without
+    const own = (raw[was] || []).filter((a) => a.name !== 'id' || (!inView.has(was) && !taken.has(a.abap) && taken.add(a.abap)));
     if (own.length) design.abap.raw[now] = clone(own);
   }
 }
@@ -766,9 +773,11 @@ export function collectEvents(design) {
 }
 
 // the path of an attribute in a UI5 expression: /NAME, as abap2UI5 sends
-// it - {/NAME}, {= ${/NAME} }, {path:'/NAME'}
+// it - {/NAME}, {= ${/NAME} }, {path:'/NAME'} - and a path below it
+// ({= ${/T_ROWS/length} }). In upper case, as the model has it: /name is
+// another path, and the class binds nothing for it (src/abap.js)
 function pathPattern(name) {
-  return new RegExp(`([{'"$:\\s])/${name.replace(/[^\w]/g, '')}(?![\\w/])`, 'gi');
+  return new RegExp(`([{'"$:\\s])/${name.replace(/[^\w]/g, '').toUpperCase()}(?!\\w)`, 'g');
 }
 
 // Where an attribute is used - bound, or named in an expression - so the
