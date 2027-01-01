@@ -353,3 +353,22 @@ test('a text deep in the view is cut to what its line has room for, and read bac
   assert.ok(found[0].node);
   assert.deepEqual(validate(d).filter((i) => i.level === 'error'), [], 'validate( ) alone does not see it');
 });
+
+// An attribute the view names only inside an expression is data the app has
+// to send too: the class binds it there, or the model arrives without it
+for (const release of ['750', '702']) {
+  test(`an expression binds every attribute it names (${release})`, () => {
+    const d = createDesign();
+    d.release = release;
+    d.attributes = [{ name: 'count', type: 'int', value: '5' }, { name: 'name', type: 'string', value: 'Ada' }];
+    const text = createNode('Text');
+    insertNode(d, text, d.root.aggs.content[0].id);
+    text.props.text = { m: 'x', v: "{= ${/COUNT} > 1 ? ${/NAME} + ${/OTHER} : ${/COUNTER} }" };
+    const src = generateClass(d);
+    assert.equal(src.match(/client->_bind_path\( count \)/g).length, 1, src);
+    assert.equal(src.match(/client->_bind_path\( name \)/g).length, 1, src);
+    // a path that names no attribute - and one that only starts like one - stays text
+    assert.ok(src.includes('${/OTHER} : ${/COUNTER} }`'), src);
+    assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)), 'and the view is the one the designer shows');
+  });
+}

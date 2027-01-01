@@ -12,7 +12,7 @@ import { prepareAbap } from '@abap2ui5/linter/reconstruct';
 import { allDesigns, allDesigns702 } from './fixtures.mjs';
 import { generateClass } from '../src/abap.js';
 import { toXml } from '../src/xml.js';
-import { createDesign, createNode, insertNode, validate, walk, aggNames, clone } from '../src/model.js';
+import { createDesign, createNode, insertNode, validate, walk, aggNames, clone, duplicateNode, renameAttribute } from '../src/model.js';
 import { fromClass, classReport, classSource, generateClassSource, classFiles, readViewChain, readPublicSection, readSeeds, sourceUrl, repoClassUrl, maskSource, problems } from '../src/clas.js';
 
 const SAMPLE = new URL('./fixtures/z2ui5_cl_smp_app_493.clas.abap', import.meta.url);
@@ -430,7 +430,8 @@ ENDCLASS.`);
   assert.deepEqual(pub.attributes.map((a) => [a.name, a.type, a.value]), [['mv_name', 'string', 'Jane'], ['mv_count', 'int', ''], ['mv_when', 'date', ''], ['mt_rows', 'table', undefined], ['mt_rows2', 'table', undefined]]);
   assert.deepEqual(pub.attributes[3].fields, [{ name: 'ID', type: 'string' }, { name: 'QTY', type: 'int' }, { name: 'PRICE', type: 'decimal' }, { name: 'DONE', type: 'bool' }]);
   assert.deepEqual(pub.skipped.map((s) => s.name), ['mt_deep', 'mv_bukrs', 'mo_ref', 'ms_row']);
-  assert.deepEqual(pub.declared, ['mv_name', 'mv_count', 'mv_when', 'mt_rows', 'mt_rows2', 'mt_deep', 'mv_bukrs', 'mo_ref', 'ms_row']);
+  // a constant is no attribute, but a name the class has
+  assert.deepEqual(pub.declared, ['mv_name', 'mv_count', 'mv_when', 'mt_rows', 'mt_rows2', 'mt_deep', 'mv_bukrs', 'mo_ref', 'ms_row', 'c']);
 });
 
 test('seeds: model_init first, literals only, the rest said', () => {
@@ -598,4 +599,223 @@ ${viewHead.replace(' ).', '')}
   assert.deepEqual(notes, ['the sample values of name, t_x, city show on the canvas only - model_init is the class\'s own, set them there']);
   assert.match(source, /\n {4}DATA city TYPE string\.\n/);
   assert.ok(!source.includes('Walldorf') && !source.includes('Grace'), 'no line of model_init is written');
+});
+
+test('the public section: a structure is one name and never its components, and every name the class declares is known', () => {
+  const pub = readPublicSection(`CLASS zcl_x DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+    TYPES BEGIN OF ty_s_incl.
+    INCLUDE TYPE ty_s_base.
+    TYPES extra TYPE string.
+    TYPES END OF ty_s_incl.
+    TYPES: BEGIN OF ty_s_nested,
+             name TYPE string,
+             BEGIN OF inner,
+               x TYPE string,
+             END OF inner,
+           END OF ty_s_nested.
+    DATA: BEGIN OF ms_screen,
+            name TYPE string,
+            BEGIN OF ms_inner,
+              city TYPE string,
+            END OF ms_inner,
+          END OF ms_screen,
+          title TYPE string ##NEEDED.
+    DATA BEGIN OF ms_old.
+    DATA zip TYPE string.
+    DATA END OF ms_old.
+    DATA name TYPE string.
+    DATA name2 LIKE name.
+    DATA code(10) TYPE c.
+    DATA flag.
+    DATA t_incl TYPE STANDARD TABLE OF ty_s_incl WITH EMPTY KEY.
+    DATA t_nested TYPE STANDARD TABLE OF ty_s_nested WITH EMPTY KEY.
+    CLASS-DATA gv_title TYPE string.
+    CONSTANTS: BEGIN OF c_mode, edit TYPE string VALUE 'E', END OF c_mode.
+  PROTECTED SECTION.
+ENDCLASS.`);
+  // only what the Data tab can hold whole: a pragma is no part of a type
+  assert.deepEqual(pub.attributes.map((a) => [a.name, a.type]), [['title', 'string'], ['name', 'string']]);
+  assert.deepEqual(pub.skipped, [
+    { name: 'ms_screen', type: 'a structure' },
+    { name: 'ms_old', type: 'a structure' },
+    { name: 'name2', type: 'LIKE name' },
+    { name: 'code', type: '(10) TYPE c' },
+    { name: 'flag', type: 'c' },
+    // a structure with an INCLUDE, or with a structure inside, has more than the fields its TYPES list
+    { name: 't_incl', type: 'STANDARD TABLE OF ty_s_incl WITH EMPTY KEY' },
+    { name: 't_nested', type: 'STANDARD TABLE OF ty_s_nested WITH EMPTY KEY' },
+    { name: 'gv_title', type: 'string, static' },
+  ]);
+  assert.deepEqual(pub.declared, ['ms_screen', 'title', 'ms_old', 'name', 'name2', 'code', 'flag', 't_incl', 't_nested', 'gv_title', 'c_mode']);
+});
+
+test('what ABAP binds stays bound: an attribute the Data tab has not, a structure component, a binding with more than its path', () => {
+  const pub = `    TYPES:
+      BEGIN OF ty_s_head,
+        name TYPE string,
+      END OF ty_s_head.
+    DATA ms_head TYPE ty_s_head.
+    DATA mt_names TYPE string_table.
+    DATA title TYPE string.
+    DATA count TYPE i.`;
+  const chain = [
+    viewHead.replace(' ).', ''),
+    '            )->ele( `Page`',
+    '                )->a( n = `title` v = client->_bind( title )',
+    '                )->tag( `Input`',
+    '                    )->a( n = `value` v = client->_bind( ms_head-name )',
+    '                )->tag( `Text`',
+    "                    )->a( n = `text` v = |\\{path:'{ client->_bind_path( count ) }',type:'sap.ui.model.type.Integer'\\}|",
+    '                )->tag( `Label`',
+    "                    )->a( n = `text` v = |\\{path:'{ client->_bind_path( ms_head-name ) }',type:'sap.ui.model.type.String'\\}|",
+    '                )->ele( `List`',
+    '                    )->a( n = `items` v = client->_bind( mt_names )',
+    '                    )->tag( `StandardListItem`',
+    '                        )->a( n = `title` v = `{}` ).',
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const d = fromClass(appClass(pub, chain), createDesign());
+  const r = classReport();
+  // an attribute of the Data tab is a binding of the design, an expression
+  // over one an expression of the design
+  const page = d.root.aggs.content[0];
+  assert.deepEqual(page.props.title, { m: 'b', v: 'title' });
+  assert.deepEqual(page.aggs.content[1].props.text, { m: 'x', v: "{path:'/COUNT',type:'sap.ui.model.type.Integer'}" });
+  // everything else ABAP bound is kept as the ABAP it was - a literal path
+  // in its place would take the data out of the app's model
+  assert.deepEqual(r.kept.map((k) => `${k.control}.${k.attr} = ${k.abap}`), [
+    'Input.value = client->_bind( ms_head-name )',
+    "Label.text = |\\{path:'{ client->_bind_path( ms_head-name ) }',type:'sap.ui.model.type.String'\\}|",
+    'List.items = client->_bind( mt_names )',
+  ]);
+  assert.deepEqual(r.unresolved, [], 'nothing to create: the class declares what it binds');
+  const out = generateClassSource(d);
+  for (const call of ['client->_bind( title )', 'client->_bind( ms_head-name )', 'client->_bind_path( count )', 'client->_bind_path( ms_head-name )', 'client->_bind( mt_names )']) assert.ok(out.includes(call), `${call} in:\n${out}`);
+  assert.ok(!/v = `\{\/[A-Z_]+/.test(out), 'no path written as a literal');
+  assert.equal(generateClassSource(fromClass(out, createDesign())), out, 'and stable from there');
+});
+
+test('an event of a name the editor would not give, and a text that starts with a dot, come back as they were', () => {
+  const chain = [
+    viewHead.replace(' ).', ''),
+    '            )->ele( `Page`',
+    '                )->tag( `Button`',
+    '                    )->a( n = `text` v = `.NET export`',
+    '                    )->a( n = `press` v = client->_event( `back` )',
+    '                )->tag( `Button`',
+    '                    )->a( n = `press` v = client->_event( `SAVE` ) ).',
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const d = fromClass(appClass('', chain), createDesign());
+  const r = classReport();
+  const [first, second] = d.root.aggs.content[0].aggs.content;
+  assert.deepEqual(first.props.text, { m: 's', v: '.NET export' });
+  assert.deepEqual(r.handlers, [], 'no controller handler in a class');
+  // `back` is no event name of the editor (A-Z, 0-9, _): the class's own
+  assert.deepEqual(r.kept.map((k) => `${k.control}.${k.attr} = ${k.abap}`), ['Button.press = client->_event( `back` )']);
+  assert.deepEqual(second.events, { press: 'SAVE' });
+  const out = generateClassSource(d);
+  for (const line of ['v = `.NET export`', 'v = client->_event( `back` )', 'v = client->_event( `SAVE` )']) assert.ok(out.includes(line), `${line} in:\n${out}`);
+});
+
+test('an attribute kept as ABAP follows the prefix the view declares for its namespace', () => {
+  const chain = [
+    viewHead.replace(' ).', ''),
+    '            )->a( n = `xmlns:c` v = `sap.ui.core`',
+    '            )->ele( `Page`',
+    '                )->tag( n = `Icon` ns = `c`',
+    "                    )->a( n = `c:require` v = `{ Fmt: 'sap/ui/core/format/DateFormat' }`",
+    '                    )->a( n = `src` v = `sap-icon://home` ).',
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const d = fromClass(appClass('', chain), createDesign());
+  const out = generateClassSource(d);
+  assert.ok(out.includes('n = `xmlns:core`'), out);
+  assert.ok(out.includes('n = `core:require`'), out);
+  assert.ok(!/`c:require`|`xmlns:c`/.test(out), 'no prefix that nothing declares');
+  assert.equal(generateClassSource(fromClass(out, createDesign())), out, 'and stable from there');
+});
+
+// a class the editor wrote, with places of its own that name the class and a row type
+const selfNaming = () => {
+  const gen = createDesign();
+  gen.className = 'ZCL_SELF';
+  gen.attributes = [{ name: 't_rows', type: 'table', fields: [{ name: 'NAME', type: 'string' }], rows: [] }, { name: 'title', type: 'string', value: '' }];
+  gen.root.aggs.content[0].props.title = { m: 'b', v: 'title' };
+  const list = createNode('List');
+  insertNode(gen, list, gen.root.aggs.content[0].id);
+  list.props.items = { m: 'b', v: 't_rows' };
+  const item = createNode('StandardListItem');
+  insertNode(gen, item, list.id);
+  item.props.title = { m: 'f', v: 'NAME' };
+  return generateClass(gen)
+    .replace('    INTERFACES z2ui5_if_app.', '    INTERFACES z2ui5_if_app.\n    CONSTANTS c_name TYPE string VALUE `ZCL_SELF`.')
+    .replace('      view_display( ).\n', '      view_display( ).\n      DATA(lo_copy) = NEW zcl_self( ). " zcl_self, again\n      DATA(lv_name) = zcl_self=>c_name.\n');
+};
+
+test('a class renamed in the editor is renamed wherever it names itself - not in a text, not in a comment', () => {
+  const src = selfNaming();
+  assert.ok(src.includes('NEW zcl_self( )') && src.includes('zcl_self=>c_name'), src);
+  const d = fromClass(src, createDesign());
+  d.className = 'ZCL_OTHER';
+  const out = classSource(d).source;
+  for (const line of ['CLASS zcl_other DEFINITION', 'CLASS zcl_other IMPLEMENTATION', 'NEW zcl_other( ). " zcl_self, again', 'zcl_other=>c_name', 'VALUE `ZCL_SELF`']) assert.ok(out.includes(line), `${line} in:\n${out}`);
+  assert.equal(out.split('\n').length, src.split('\n').length, 'no line more, no line less');
+});
+
+test('a table renamed or added in an opened class declares no type the class has, and a changed declaration is said', () => {
+  const src = selfNaming();
+  const d = fromClass(src, createDesign());
+  renameAttribute(d, 't_rows', 'rows');
+  d.attributes.find((a) => a.name === 't_rows').name = 'rows';
+  const out = classSource(d).source;
+  assert.equal(out.match(/BEGIN OF ty_s_rows,/g).length, 1, 'the type of the class, once');
+  assert.ok(out.includes('BEGIN OF ty_s_rows_2,') && out.includes('DATA rows TYPE STANDARD TABLE OF ty_s_rows_2 WITH EMPTY KEY.'), out);
+
+  const e = fromClass(src, createDesign());
+  assert.deepEqual(problems(e).filter((p) => /declares/.test(p.text)), [], 'nothing changed, nothing said');
+  e.attributes.find((a) => a.name === 't_rows').fields.push({ name: 'CITY', type: 'string' });
+  e.attributes.find((a) => a.name === 'title').type = 'int';
+  const written = classSource(e);
+  assert.ok(written.notes.some((n) => /^t_rows, title: the class declares them/.test(n)), JSON.stringify(written.notes));
+  assert.deepEqual(problems(e).filter((p) => /declares/.test(p.text)).map((p) => [p.level, p.text.split(':')[0]]), [['warning', 't_rows'], ['warning', 'title']]);
+  assert.ok(!/city/i.test(written.source), 'the declaration stays the class\'s');
+});
+
+test('a duplicated control of an opened class keeps its ABAP - all but the id a view has once', () => {
+  const chain = [
+    '    DATA(lv_tip) = `tip`.',
+    viewHead.replace(' ).', ''),
+    '            )->ele( `Page`',
+    '                )->tag( `Button`',
+    '                    )->a( n = `id` v = `go`',
+    '                    )->a( n = `tooltip` v = lv_tip ).',
+    '    client->view_display( view->stringify( ) ).',
+  ].join('\n');
+  const d = fromClass(appClass('', chain), createDesign());
+  const page = d.root.aggs.content[0];
+  duplicateNode(d, page.aggs.content[0].id);
+  const out = classSource(d).source;
+  assert.equal(out.match(/n = `tooltip` v = lv_tip/g).length, 2, out);
+  assert.equal(out.match(/n = `id` {0,8}v = `go`/g).length, 1, out);
+});
+
+test('a text field literal loses its trailing blanks as ABAP drops them, and a comment in the chain is counted', () => {
+  const chain = [
+    viewHead.replace(' ).', ''),
+    '            )->ele( `Page`',
+    '* the title: a comment line',
+    "                )->a( n = `title` v = 'keep me '",
+    '                )->tag( `Text` " the text',
+    "                    )->a( n = `text` v = 'a ' && `b ` && 'c' ).",
+    '    client->view_display( view->stringify( ) ). " not of the chain',
+  ].join('\n');
+  const d = fromClass(appClass('', chain), createDesign());
+  const page = d.root.aggs.content[0];
+  assert.deepEqual(page.props.title, { m: 's', v: 'keep me' });
+  assert.deepEqual(page.aggs.content[0].props.text, { m: 's', v: 'ab c' });
+  assert.equal(classReport().comments, 2);
+  assert.equal(fromClass(appClass('', chain.replace('* the title: a comment line\n', '').replace(' " the text', '')), createDesign()) && classReport().comments, 0);
 });

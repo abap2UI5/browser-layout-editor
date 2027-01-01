@@ -264,16 +264,22 @@ function importClassText(text, before) {
   lines.push(seen);
   if (r.kept.length) lines.push(`Kept as ABAP - ${r.kept.length} attribute(s) the editor has no field for, written back into the view as they are (set one in the editor to replace it): ${r.kept.map((x) => `${x.control}.${x.attr} = ${x.abap}`).join('; ')}`);
   if (r.dropped.length) lines.push(`Could not import - ${r.dropped.length} attribute(s) of the View, which the editor writes itself: ${r.dropped.map((x) => `${x.attr} = ${x.abap}`).join('; ')}`);
+  if (r.comments) lines.push(`${r.comments} comment line(s) inside the view chain are not kept - the editor writes the chain anew`);
   if (r.skipped.length) lines.push(`Public attributes of a type the Data tab has not, left to the class: ${r.skipped.map((x) => `${x.name} (${x.type})`).join(', ')}`);
   if (r.seeds.length) lines.push(`Sample data not read: ${r.seeds.join('; ')}`);
   if (r.handlers.length) lines.push(`${r.handlers.length} event handler(s) dropped: ${[...new Set(r.handlers)].join(', ')}`);
   if (r.attributes.length) lines.push(`Dropped, the editor has no place for: ${r.attributes.join(', ')}`);
   if (r.expressions) lines.push(`${r.expressions} binding(s) kept as UI5 expressions (ƒx)`);
   const body = h('div', {}, lines.map((t) => h('p', { text: t })));
-  const buttons = [{ text: 'OK', primary: !r.unresolved.length, action: () => true }];
-  if (r.unresolved.length) {
-    body.append(h('p', {}, h('b', { text: `${r.unresolved.length} binding(s) name no public attribute: ` }), r.unresolved.map((u) => `{/${u.path}}`).join(', ')));
-    buttons.unshift({ text: `Create ${r.unresolved.length} attribute(s)`, primary: true, action: () => { createImportedAttributes(r.unresolved); return true; } });
+  // a path the view names as text ({/NAME}) without an attribute of the Data
+  // tab behind it: one the class does not declare can be created - one it
+  // declares, of a type the Data tab has not, is the class's own
+  const declared = new Set((d.abap.declared || []).map((name) => name.toLowerCase()));
+  const creatable = r.unresolved.filter((u) => !declared.has(u.path.toLowerCase()));
+  const buttons = [{ text: 'OK', primary: !creatable.length, action: () => true }];
+  if (creatable.length) {
+    body.append(h('p', {}, h('b', { text: `${creatable.length} binding(s) name no public attribute: ` }), creatable.map((u) => `{/${u.path}}`).join(', ')));
+    buttons.unshift({ text: `Create ${creatable.length} attribute(s)`, primary: true, action: () => { createImportedAttributes(creatable); return true; } });
   }
   dialog(`Opened ${d.className}`, body, buttons);
 }

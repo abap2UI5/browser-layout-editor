@@ -645,3 +645,70 @@ test('a design that replaces another gets a canvas of its own: nothing the old o
   await expect(preview(page).getByText('Edited')).toBeVisible({ timeout: 60_000 });
   expect(await left()).toBe(false);
 });
+
+test('a class that binds what the Data tab cannot hold keeps those bindings, and a copy of a control takes its ABAP along', async ({ designer: page }) => {
+  const source = `CLASS zcl_keep DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+    DATA title TYPE string.
+    DATA name2 LIKE title.
+    DATA: BEGIN OF ms_head,
+            name TYPE string,
+          END OF ms_head.
+  PROTECTED SECTION.
+  PRIVATE SECTION.
+ENDCLASS.
+
+CLASS zcl_keep IMPLEMENTATION.
+  METHOD z2ui5_if_app~main.
+    DATA(view) = z2ui5_cl_ui5_view_builder=>factory(
+        )->ele( n = \`View\` ns = \`mvc\`
+            )->a( n = \`xmlns\` v = \`sap.m\`
+            )->a( n = \`xmlns:mvc\` v = \`sap.ui.core.mvc\`
+            )->ele( \`Page\`
+                )->a( n = \`title\` v = client->_bind( title )
+                )->tag( \`Input\`
+                    )->a( n = \`value\` v = client->_bind( ms_head-name )
+                )->tag( \`Input\`
+                    )->a( n = \`value\` v = client->_bind( name2 ) ).
+    client->view_display( view->stringify( ) ).
+  ENDMETHOD.
+ENDCLASS.
+`;
+  await page.locator('#btnFile').click();
+  await page.locator('#btnOpenClass').click();
+  await page.locator('#dlg textarea').fill(source);
+  await page.locator('#dlg').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#dlg')).toContainText('Opened ZCL_KEEP');
+  // the bindings of a structure's component and of an attribute the Data
+  // tab has no type for stay the ABAP they are ...
+  await expect(page.locator('#dlg')).toContainText('Kept as ABAP - 2 attribute(s)');
+  await expect(page.locator('#dlg')).toContainText('ms_head (a structure)');
+  await expect(page.locator('#dlg')).toContainText('name2 (LIKE title)');
+  // ... and nothing offers to declare what the class declares
+  await expect(page.locator('#dlg').getByRole('button', { name: /Create \d+ attribute/ })).toHaveCount(0);
+  await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+  const written = () => page.evaluate(() => window.designer.generateClassSource(window.designer.state.design));
+  const abap = await written();
+  for (const call of ['client->_bind( title )', 'client->_bind( ms_head-name )', 'client->_bind( name2 )']) expect(abap).toContain(call);
+  expect(abap).not.toMatch(/v = `\{\//);
+  // copy and paste of the first input: its binding goes with it
+  await page.evaluate(() => {
+    const input = window.designer.state.design.root.aggs.content[0].aggs.content[0];
+    window.designer.select(input.id);
+    window.designer.copySelection();
+  });
+  await page.evaluate(() => window.designer.pasteSelection());
+  await expect.poll(async () => (await written()).split('client->_bind( ms_head-name )').length - 1).toBe(2);
+});
+
+test('a field deleted on the Data tab takes its values with it', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.attributes.push({ name: 't_gone', type: 'table', fields: [{ name: 'A', type: 'string' }, { name: 'B', type: 'string' }], rows: [{ A: '1', B: '2' }, { A: '3', B: '4' }] });
+  }));
+  await page.locator('[data-panel="data"]').click();
+  await page.locator('#dataPanel .attr').last().getByRole('button', { name: 'Delete field' }).nth(1).click();
+  const at = await page.evaluate(() => window.designer.state.design.attributes.find((a) => a.name === 't_gone'));
+  expect(at.fields).toEqual([{ name: 'A', type: 'string' }]);
+  expect(at.rows).toEqual([{ A: '1' }, { A: '3' }]);
+});

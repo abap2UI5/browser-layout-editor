@@ -26,8 +26,15 @@
 // it does) are kept with their control as raw ABAP
 // (`design.abap.raw`, by node id) and written back into the regenerated
 // chain - unless the editor sets that attribute itself, or the control is
-// deleted. A public attribute of a type the data panel has no editor for
-// stays in the class untouched. All of it is in the report.
+// deleted. So is a binding the design would not write again: of a
+// structure's component, of an attribute the Data tab has no type for, in a
+// text the editor reads as an expression without the attribute - a literal
+// path in its place would leave the data out of the app's model. And an
+// event of a name the editor gives none (`back`). A copy of a control takes
+// its kept ABAP along. A public attribute of a type the data panel has no
+// editor for stays in the class untouched - every name the class declares
+// is known (`design.abap.declared`), so the editor declares none twice. All
+// of it is in the report.
 //
 // The export patches rather than generates: the design remembers the source
 // and where its chain was (`design.abap`), the chain is written again in the
@@ -45,9 +52,9 @@
 // them. problems( ) is validate( ) of the design plus what only the written
 // class shows - a line longer than ABAP takes.
 
-import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf, longLines, MAX_LINE } from './abap.js';
+import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf, longLines, valueOperand, MAX_LINE } from './abap.js';
 import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr } from './xml.js';
-import { collectEvents, tableTypes, typeName, clone, walk, validate, previewModel } from './model.js';
+import { collectEvents, tableTypes, typeName, clone, walk, validate, previewModel, checkEventName, prefixFor } from './model.js';
 
 // ------------------------------------------------------------- scanning
 
@@ -166,7 +173,10 @@ function literalText(token) {
   // what stands between them (`a` && `b`), which concatText( ) reads
   const inner = t.slice(1, -1).split(q + q);
   if (inner.some((part) => part.includes(q))) return undefined;
-  return inner.join(q);
+  // a text field literal ('...') loses its trailing blanks where ABAP makes
+  // a string of it - as a parameter, and as an operand of && - a string
+  // literal (`...`) keeps them
+  return q === "'" ? inner.join(q).replace(/ +$/, '') : inner.join(q);
 }
 
 // the body of a string template as text, or undefined when it embeds an
@@ -419,8 +429,10 @@ function attrValue(attr) {
     return null;
   }
   if (attr.text !== undefined) return { xml: attr.key === 't' ? escapeBindingLiteral(attr.text) : attr.text };
+  // an event of a name the editor gives one (A-Z, 0-9, _): any other - `back`,
+  // `BtnSave` - is the class's own, and kept as the ABAP it is
   const ev = /^client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/.exec(raw);
-  if (ev) return { event: literalText(ev[1]) };
+  if (ev) return checkEventName(literalText(ev[1])) ? null : { event: literalText(ev[1]) };
   const bind = bindPath(raw);
   if (bind) return { xml: `{${bind}}` };
   if (raw[0] === '|' && raw[raw.length - 1] === '|') return templateText(raw.slice(1, -1));
@@ -512,6 +524,68 @@ const VIEW_FIXED = { displayBlock: 'true', height: '100%' };
 // `dropped`
 const RAW_MARK = 'le:raw';
 
+// an attribute as it is kept: `abap` is the operand on one line - what the
+// report shows; one the author wrote over several lines goes back in those
+// (`lines`)
+function keptAs(a) {
+  const lines = ownLines(a.raw);
+  return { name: a.name, key: a.key, abap: oneLine(a.raw), ...(lines ? { lines } : {}) };
+}
+
+// the attributes ABAP binds: the paths of its client->_bind( ),
+// _bind_path( ) and _bind_edit( ) calls - those in the expressions a
+// string template embeds too -, sorted; null when one of them is a call the
+// editor does not read
+function boundPaths(abap) {
+  const paths = [];
+  return scan(abap) ? paths.sort().join(' ') : null;
+
+  function scan(src) {
+    const mask = maskSource(src);
+    for (const m of mask.matchAll(/client->_bind\w*\(/gi)) {
+      const close = closingParen(mask, m.index + m[0].length - 1, mask.length);
+      if (close < 0) return false;
+      const call = src.slice(m.index, close + 1);
+      const path = bindPath(call, true) || bindPath(call, false);
+      if (!path) return false;
+      paths.push(path);
+    }
+    // the mask holds a template as one literal: its expressions are read here
+    let at = 0;
+    while (at < src.length) {
+      const ch = src[at];
+      // a comment (blank on the mask)
+      if (mask[at] === ' ' && ch !== ' ') { at += 1; continue; }
+      if (ch === "'" || ch === '`') { at = closingQuote(src, at, ch); continue; }
+      if (ch === '|') {
+        const end = closingTemplate(src, at);
+        if (!embedded(src.slice(at + 1, end - 1))) return false;
+        at = end;
+        continue;
+      }
+      at += 1;
+    }
+    return true;
+  }
+
+  function embedded(body) {
+    let at = 0;
+    while (at < body.length) {
+      if (body[at] === '\\') { at += 2; continue; }
+      if (body[at] === '{') {
+        let depth = 1;
+        let end = at + 1;
+        while (end < body.length && depth) { if (body[end] === '{') depth += 1; else if (body[end] === '}') depth -= 1; end += 1; }
+        if (!scan(body.slice(at + 1, end - 1))) return false;
+        at = end;
+        continue;
+      }
+      at += 1;
+    }
+    return true;
+  }
+}
+
 function chainToXml(root, raw, dropped) {
   const lines = [];
   // the namespaces the View declares: a prefixed attribute fromXml( ) keeps
@@ -530,6 +604,7 @@ function chainToXml(root, raw, dropped) {
     const here = `${path}/${tag}`;
     const attrs = [];
     const kept = [];
+    const bound = [];
     for (const a of node.attrs) {
       if (depth === 0) {
         // the View: its namespaces are what fromXml( ) needs, the rest is the generator's
@@ -540,16 +615,19 @@ function chainToXml(root, raw, dropped) {
       }
       const v = attrValue(a);
       if (!v || a.name === 'id' || rawPrefixed(a.name) || (a.name.includes(':') && v.event !== undefined)) {
-        // `abap` is the operand on one line - what the report shows; one the
-        // author wrote over several lines goes back in those (`lines`)
-        const lines = ownLines(a.raw);
-        kept.push({ name: a.name, key: a.key, abap: oneLine(a.raw), ...(lines ? { lines } : {}) });
+        kept.push(keptAs(a));
         continue;
       }
       if (v.event !== undefined) attrs.push(`${a.name}=".onEvent('${v.event}')"`);
-      else attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
+      else {
+        attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
+        // a value ABAP computes - a client->_bind...( ) in it: it stays in
+        // the design only when the design writes those calls again
+        // (fromClass), else it is kept as ABAP like the ones above
+        if (a.text === undefined && a.key !== 'b') bound.push(keptAs(a));
+      }
     }
-    if (kept.length) { attrs.push(`${RAW_MARK}="${raw.length}"`); raw.push({ control: tag, attrs: kept }); }
+    if (kept.length || bound.length) { attrs.push(`${RAW_MARK}="${raw.length}"`); raw.push({ control: tag, attrs: kept, bound }); }
     const pad = '  '.repeat(depth);
     const open = `${pad}<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}`;
     if (!node.children.length) { lines.push(`${open}/>`); return; }
@@ -611,21 +689,31 @@ export function readPublicSection(source) {
   const attributes = [];
   const declared = [];
   const skipped = [];
+  // a structure type that is open (TYPES BEGIN OF ... END OF), and a
+  // structure that is declared as data (DATA BEGIN OF ... END OF): `depth`
+  // counts the ones nested in it
   let open = null;
+  let struct = null;
   for (const st of statementsOf(mask, from, to)) {
-    // the statement without its comments (blank on the mask), literals kept
+    // the statement without its comments (blank on the mask) and its
+    // pragmas (##NEEDED), literals kept
+    const pragmas = [...mask.slice(st.start, st.end).matchAll(/##\w+(\[\w*\])?/g)].map((m) => [st.start + m.index, st.start + m.index + m[0].length]);
     let text = '';
-    for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' ? ' ' : source[i];
-    text = text.replace(/\s+/g, ' ').trim();
+    for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' || pragmas.some(([a, b]) => i >= a && i < b) ? ' ' : source[i];
+    text = text.replace(/\s+/g, ' ').replace(/ \.$/, '.').trim();
     const types = elementsOf(text, 'TYPES');
     if (types) {
       for (const el of types) {
         const begin = /^BEGIN OF (\w+)$/i.exec(el);
         const end = /^END OF (\w+)$/i.exec(el);
-        if (begin) { open = { name: begin[1].toUpperCase(), fields: [] }; continue; }
-        if (end) { if (open) structures.set(open.name, open.fields); open = null; continue; }
+        // a structure inside the structure: more than the Data tab's fields
+        if (begin) { if (open) { open.partial = true; open.depth += 1; } else open = { name: begin[1].toUpperCase(), fields: [], depth: 1 }; continue; }
+        if (end) {
+          if (open && (open.depth -= 1) === 0) { structures.set(open.name, open.partial ? null : open.fields); open = null; }
+          continue;
+        }
         const comp = /^(\w+) TYPE (.+)$/i.exec(el);
-        if (!comp) continue;
+        if (!comp) { if (open) open.partial = true; continue; }
         if (open) open.fields.push({ name: comp[1], type: comp[2] });
         else {
           const tab = /^(?:STANDARD |SORTED |HASHED )?TABLE OF (\w+)/i.exec(comp[2]);
@@ -634,21 +722,46 @@ export function readPublicSection(source) {
       }
       continue;
     }
-    const data = elementsOf(text, 'DATA');
-    if (!data) continue;
-    for (const el of data) {
-      const m = /^(\w+) TYPE (.+?)(?: VALUE (.+?))?(?: READ-ONLY)?$/i.exec(el);
-      if (!m) continue;
-      const name = m[1].toLowerCase();
-      declared.push(name);
-      const attr = attributeOf(name, m[2]);
-      if (attr) {
-        if (m[3] && attr.type !== 'table') attr.value = seedValue(attr.type, m[3]) ?? '';
-        attributes.push(attr);
-      } else skipped.push({ name, type: m[2] });
+    // INCLUDE TYPE inside an open structure: components the TYPES do not show
+    if (open && /^INCLUDE\b/i.test(text)) { open.partial = true; continue; }
+    for (const kind of ['DATA', 'CLASS-DATA', 'CONSTANTS']) {
+      for (const el of elementsOf(text, kind) || []) declare(el, kind);
     }
   }
   return { attributes, declared, skipped, insertAt };
+
+  // One element of a DATA, CLASS-DATA or CONSTANTS statement. Every name it
+  // declares is in `declared` - the class has it, the editor must not
+  // declare it again; an attribute the Data tab has a type for is one of
+  // the design, every other is `skipped`, the class's own
+  function declare(el, kind) {
+    const begin = /^BEGIN OF (\w+)/i.exec(el);
+    if (begin) { if (struct) struct.depth += 1; else struct = { name: begin[1].toLowerCase(), depth: 1 }; return; }
+    if (/^END OF \w+/i.test(el)) {
+      if (struct && (struct.depth -= 1) === 0) {
+        declared.push(struct.name);
+        if (kind !== 'CONSTANTS') skipped.push({ name: struct.name, type: 'a structure' });
+        struct = null;
+      }
+      return;
+    }
+    // a component of the structure that is open, not an attribute
+    if (struct) return;
+    const word = /^\w+/.exec(el);
+    if (!word) return;
+    const name = word[0].toLowerCase();
+    declared.push(name);
+    if (kind === 'CONSTANTS') return;
+    const m = /^(\w+) TYPE (.+?)(?: VALUE (.+?))?(?: READ-ONLY)?$/i.exec(el);
+    const attr = kind === 'DATA' && m ? attributeOf(name, m[2]) : null;
+    if (attr) {
+      if (m[3] && attr.type !== 'table') attr.value = seedValue(attr.type, m[3]) ?? '';
+      attributes.push(attr);
+      return;
+    }
+    const type = m ? m[2] : el.slice(word[0].length).trim() || 'c';
+    skipped.push({ name, type: kind === 'CLASS-DATA' ? `${type}, static` : type });
+  }
 
   function attributeOf(name, type) {
     const scalar = scalarType(type);
@@ -875,13 +988,68 @@ export function fromClass(source, base) {
   const raws = [];
   const xml = chainToXml(chain.root, raws, dropped);
   const rawById = {};
+  const boundById = {};
   fromXml(xml, design, {
     events: true,
     skipAttrs: [RAW_MARK],
-    onNode: (el, node) => { if (el.attrs[RAW_MARK] !== undefined) rawById[node.id] = raws[Number(el.attrs[RAW_MARK])].attrs; },
+    onNode: (el, node) => {
+      if (el.attrs[RAW_MARK] === undefined) return;
+      const r = raws[Number(el.attrs[RAW_MARK])];
+      if (r.attrs.length) rawById[node.id] = r.attrs;
+      if (r.bound.length) boundById[node.id] = r;
+    },
   });
+  // What ABAP bound stays a value of the design only when the design binds
+  // the same attributes again: client->_bind( name ) of an attribute the
+  // Data tab has, an expression over such attributes. A binding of
+  // anything else - a structure's component, an attribute of a type the
+  // Data tab has not, a path in a binding the editor takes for text - would
+  // go out as a literal path, and the class would no longer send the data:
+  // it is kept as ABAP
+  walk(design.root, (n) => {
+    const r = boundById[n.id];
+    for (const b of r ? r.bound : []) {
+      const value = n.props[b.name];
+      const same = value && ['b', 'x'].includes(value.m) && boundPaths(valueOperand(value, design)) === boundPaths(b.abap);
+      if (same) continue;
+      delete n.props[b.name];
+      r.attrs.push(b);
+      rawById[n.id] = r.attrs;
+    }
+    return true;
+  });
+  // A prefixed attribute that is kept carries the prefix its author gave
+  // the namespace; the view that is written declares the design's prefix
+  // for it (the catalogue's `core`, whatever the class called it) - the
+  // attribute follows, or it would name a prefix nothing declares
+  const uriOf = {};
+  for (const a of chain.root.attrs) if (/^xmlns:/.test(a.name) && a.text !== undefined) uriOf[a.name.slice(6)] = a.text;
+  for (const list of Object.values(rawById)) {
+    for (const a of list) {
+      const colon = a.name.indexOf(':');
+      const uri = colon < 0 ? undefined : uriOf[a.name.slice(0, colon)];
+      if (uri) a.name = `${prefixFor(design, uri, a.name.slice(0, colon))}:${a.name.slice(colon + 1)}`;
+    }
+  }
   const kept = raws.flatMap((r) => r.attrs.map((a) => ({ control: r.control, attr: a.name, abap: a.abap })));
-  const report = { ...importReport(), kept, dropped, seeds: seedNotes, skipped: pub.skipped };
+  // what the view's report counted of the values that are now kept as ABAP
+  const viewReport = importReport();
+  const expressions = [];
+  walk(design.root, (n) => { for (const v of Object.values(n.props)) if (v && v.m === 'x') expressions.push(String(v.v)); return true; });
+  const unresolvedNow = viewReport.unresolved.filter((u) => expressions.some((x) => new RegExp(`^\\{\\s*/${u.path}\\s*\\}$`, 'i').test(x)));
+  const report = {
+    ...viewReport,
+    unresolved: unresolvedNow,
+    expressions: expressions.length - expressions.filter((x) => /^\{\s*\/[A-Za-z0-9_]+\s*\}$/.test(x)).length,
+    kept, dropped, seeds: seedNotes, skipped: pub.skipped,
+    // the comments between the calls of the chain: the chain is written
+    // anew, call by call, and has no place for them
+    comments: src.slice(chain.start, chain.end).split('\n').filter((line, i, lines) => {
+      const from = chain.start + lines.slice(0, i).join('\n').length + (i ? 1 : 0);
+      for (let at = 0; at < line.length; at++) if (masked[from + at] === ' ' && !/\s/.test(line[at])) return true;
+      return false;
+    }).length,
+  };
   design.abap = {
     source: src,
     chain: { start: chain.start, end: chain.end, indent: chain.indent, variable: chain.variable, ...(chain.head ? { head: chain.head } : {}) },
@@ -900,6 +1068,7 @@ let lastClassReport = null;
 //   dropped: [{ control, attr, abap }]   attributes of the View the generator writes on its own - not written back
 //   skipped: [{ name, type }]            public attributes of a type the data panel has not
 //   seeds:   [text]                      sample values that were not literals
+//   comments: n                          lines of the view chain with a comment - not written back
 export function classReport() {
   return lastClassReport;
 }
@@ -908,18 +1077,33 @@ export function classReport() {
 
 // where a new attribute's declaration goes and what it says - the table
 // key as src/abap.js writes it for the release (7.02 has no EMPTY KEY)
-function declarations(attrs, release) {
+// `taken`: the names the class uses already, lower case - a row type takes
+// a free one (ty_s_rows is what the class may well have: a table renamed on
+// the Data tab is declared anew beside the one the class keeps)
+function declarations(attrs, release, taken = new Set()) {
   const tableKey = release === '702' ? 'WITH DEFAULT KEY' : 'WITH EMPTY KEY';
   const L = [];
   for (const t of attrs.filter((a) => a.type === 'table')) {
+    const names = new Map();
+    const nameOf = (path) => {
+      const key = path.join('/');
+      if (!names.has(key)) {
+        const wanted = typeName(t, path);
+        let name = wanted;
+        for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${wanted.slice(0, 30 - `_${i}`.length)}_${i}`;
+        taken.add(name.toLowerCase());
+        names.set(key, name);
+      }
+      return names.get(key);
+    };
     for (const ty of tableTypes(t)) {
       L.push('    TYPES:');
-      L.push(`      BEGIN OF ${ty.name},`);
+      L.push(`      BEGIN OF ${nameOf(ty.path)},`);
       const w = Math.max(...ty.fields.map((f) => f.name.length));
-      for (const f of ty.fields) L.push(`        ${f.name.toLowerCase().padEnd(w)} TYPE ${f.type === 'table' ? `STANDARD TABLE OF ${typeName(t, [...ty.path, f.name])} ${tableKey}` : abapType(f.type)},`);
-      L.push(`      END OF ${ty.name}.`);
+      for (const f of ty.fields) L.push(`        ${f.name.toLowerCase().padEnd(w)} TYPE ${f.type === 'table' ? `STANDARD TABLE OF ${nameOf([...ty.path, f.name])} ${tableKey}` : abapType(f.type)},`);
+      L.push(`      END OF ${nameOf(ty.path)}.`);
     }
-    L.push(`    DATA ${t.name} TYPE STANDARD TABLE OF ${typeName(t)} ${tableKey}.`);
+    L.push(`    DATA ${t.name} TYPE STANDARD TABLE OF ${nameOf([])} ${tableKey}.`);
   }
   for (const a of attrs.filter((a) => a.type !== 'table')) L.push(`    DATA ${a.name} TYPE ${abapType(a.type)}.`);
   return L;
@@ -989,7 +1173,7 @@ export function classSource(design) {
   const known = new Set((declared || []).map((n) => n.toLowerCase()));
   const added = design.attributes.filter((a) => !known.has(a.name.toLowerCase()));
   if (added.length && insertAt != null && insertAt <= chain.start) {
-    const decl = declarations(added, releaseOf(design));
+    const decl = declarations(added, releaseOf(design), new Set(maskSource(orig).toLowerCase().match(/[a-z_][a-z0-9_]*/g) || []));
     const before = out.slice(0, insertAt);
     const blankBefore = /\n\n$/.test(before) || before === '';
     const text = (blankBefore ? '' : '\n') + decl.join('\n') + '\n\n';
@@ -998,6 +1182,11 @@ export function classSource(design) {
   } else if (added.length) {
     notes.push(`${added.length} attribute(s) could not be declared - add them to the PUBLIC SECTION by hand: ${added.map((a) => a.name).join(', ')}`);
   }
+  // an attribute the class declares is the class's: what the Data tab
+  // changed of its type or its fields is not written - said, so a field
+  // bound here is not missed in the class
+  const changed = changedDeclarations(design);
+  if (changed.length) notes.push(`${changed.join(', ')}: the class declares ${changed.length === 1 ? 'it' : 'them'} - the type and the fields changed on the Data tab are not written, change the PUBLIC SECTION by hand`);
   // 3. events without a WHEN branch
   const handled = new Set();
   const mask = maskSource(orig);
@@ -1032,6 +1221,25 @@ export function classSource(design) {
   return { source: out, nodeIds, notes };
 }
 
+// The attributes the opened class declares whose type or fields the Data
+// tab has changed since: the export writes no declaration the class has
+function changedDeclarations(design) {
+  const shape = (a) => JSON.stringify([a.type, fieldShape(a.fields)]);
+  const fieldShape = (fields) => (fields || []).map((f) => [String(f.name).toUpperCase(), f.type, f.type === 'table' ? fieldShape(f.fields) : null]);
+  const was = new Map(sourceAttributes(design.abap.source).map((a) => [a.name.toLowerCase(), shape(a)]));
+  return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
+}
+
+// the attributes the PUBLIC SECTION of `source` declares, read once per source
+let sectionOf = { source: null, attributes: [] };
+function sourceAttributes(source) {
+  if (sectionOf.source !== source) {
+    const pub = readPublicSection(source);
+    sectionOf = { source, attributes: pub ? pub.attributes : [] };
+  }
+  return sectionOf.attributes;
+}
+
 // The attributes whose sample values are not what the opened class seeds:
 // one the editor added and gave a value, one whose value or rows were
 // changed in the Data tab. The export leaves model_init to its author, so
@@ -1041,8 +1249,7 @@ let seeded = { source: null, model: {} };
 function canvasOnlyValues(design) {
   const { source } = design.abap;
   if (seeded.source !== source) {
-    const pub = readPublicSection(source);
-    const attributes = pub ? pub.attributes : [];
+    const attributes = clone(sourceAttributes(source));
     readSeeds(source, attributes);
     seeded = { source, model: previewModel({ attributes }) };
   }
@@ -1066,6 +1273,9 @@ export function problems(design) {
     issues.push({ level: 'error', text: `The class cannot be written: ${err.message}` });
     return issues;
   }
+  if (design.abap && design.abap.source) {
+    for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
+  }
   for (const { line, length } of longLines(written.source)) {
     const node = written.nodeIds[line - 1] || undefined;
     issues.push({ level: 'error', text: `Line ${line} of the class has ${length} characters, ABAP takes ${MAX_LINE}${node ? ' - its control sits too deep in the view, or holds ABAP longer than a line' : ''}`, node });
@@ -1073,9 +1283,11 @@ export function problems(design) {
   return issues;
 }
 
-// `CLASS old DEFINITION` and `CLASS old IMPLEMENTATION` (and a DEFERRED
-// or LOCAL FRIENDS of it) as `CLASS new ...` - only when the name differs,
-// so an unchanged class stays byte for byte the one that came in
+// The class under its new name - only when the name differs, and in the
+// case the author wrote it: `CLASS old DEFINITION` and `CLASS old
+// IMPLEMENTATION`, and every other place the class names itself
+// (NEW old( ), old=>c_name, TYPE REF TO old, CAST old( ... )). Comments and
+// literals stay as they are: a name in a text is not the editor's to change
 function renameClass(source, className) {
   const mask = maskSource(source);
   const defM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(mask);
@@ -1083,15 +1295,14 @@ function renameClass(source, className) {
   const from = defM[1].toLowerCase();
   const to = className.toLowerCase();
   if (from === to) return source;
-  const re = /\bCLASS(\s+)(\S+)(?=\s+(?:DEFINITION|IMPLEMENTATION)\b)/gi;
+  // the whole name, and not a component or a member of that name (x-old, x->old)
+  const re = new RegExp(`(?<![\\w/>~-])${from.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\w/])`, 'gi');
   let out = '';
   let last = 0;
   for (const m of mask.matchAll(re)) {
-    if (m[2].toLowerCase() !== from) continue;
-    const at = m.index + 5 + m[1].length;
-    const name = source.slice(at, at + m[2].length);
-    out += source.slice(last, at) + (name === name.toUpperCase() ? to.toUpperCase() : to);
-    last = at + m[2].length;
+    const name = source.slice(m.index, m.index + m[0].length);
+    out += source.slice(last, m.index) + (name === name.toUpperCase() ? to.toUpperCase() : to);
+    last = m.index + m[0].length;
   }
   return out + source.slice(last);
 }

@@ -2,7 +2,7 @@
 // at the selection or at a drop, moving by drop, and the clipboard.
 import {
   createNode, clone, walk, findNode, newId, aggAccepts, insertNode, dropTarget, removeNode, moveNode, bindableAggs, bindListToTable,
-  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces,
+  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode,
 } from '../model.js';
 import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
@@ -198,6 +198,11 @@ export function newAttributeFor(d, nodeId, p, def) {
 // knows them - the system clipboard carries them between designs and tabs,
 // the editor's own copy covers a browser that refuses to read the clipboard
 const CLIP_MARK = 'abap2ui5-designer:node';
+// The ABAP an opened class keeps on the copied controls (design.abap.raw),
+// for a paste of this very copy: it stays in this editor and never goes to
+// the system clipboard - text pasted from elsewhere brings no ABAP into a
+// class
+let clipKept = null;
 
 export function copySelection(cut) {
   // a cut edits the selection: not in Try (src/ui/actions.js)
@@ -216,6 +221,13 @@ export function copySelection(cut) {
   const namespaces = nodeNamespaces(state.design, nodes);
   const text = JSON.stringify(nodes.length === 1 ? { [CLIP_MARK]: 1, node: nodes[0], namespaces } : { [CLIP_MARK]: 1, nodes, namespaces });
   state.clipboard = text;
+  const raw = state.design.abap && state.design.abap.raw;
+  clipKept = null;
+  if (raw) {
+    const kept = {};
+    for (const n of nodes) walk(n, (x) => { if (raw[x.id]) kept[x.id] = clone(raw[x.id]); return true; });
+    if (Object.keys(kept).length) clipKept = { text, raw: kept };
+  }
   try { navigator.clipboard.writeText(text).catch(() => {}); } catch { /* no clipboard */ }
   if (cut) {
     commit((d) => {
@@ -247,10 +259,14 @@ function pasteNodes(onId, place, text = state.clipboard) {
     nodes = parsed && parsed[CLIP_MARK] ? parsed.nodes || (parsed.node ? [parsed.node] : null) : null;
     namespaces = parsed && parsed.namespaces && typeof parsed.namespaces === 'object' ? parsed.namespaces : null;
   } catch { nodes = null; }
+  // the clipboard is text from anywhere: nodes in the shape the editor
+  // relies on, or nothing
+  try { for (const node of nodes || []) normalizeNode(node); } catch { nodes = null; }
   if (!nodes || !nodes.length) { toast('Nothing to paste'); return; }
+  const newIds = new Map();
   const fresh = nodes.map((node) => {
     const f = clone(node);
-    walk(f, (n) => { n.id = newId(); return true; });
+    walk(f, (n) => { const was = n.id; n.id = newId(); newIds.set(was, n.id); return true; });
     return f;
   });
   const ids = [];
@@ -273,6 +289,7 @@ function pasteNodes(onId, place, text = state.clipboard) {
       ids.push(insertNode(d, f, t.parentId, t.agg, index));
       if (index != null) index += 1;
     }
+    if (clipKept && clipKept.text === text) copyKeptAbap(d, clipKept.raw, newIds);
     return ids[ids.length - 1];
   });
   if (ids.length > 1 && findNode(state.design.root, ids[0])) selectMany(ids);

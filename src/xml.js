@@ -217,6 +217,17 @@ export function fromXml(src, base, options = {}) {
   // an imported class keeps as raw ABAP may be in it
   for (const [p, uri] of Object.entries(scope0)) if (p && p !== 'xml') canonOf(p, uri);
   if (viewName !== 'View') throw new Error(`XML: the root element is ${doc.name}, not an mvc:View`);
+  // The View's own attributes: its namespaces are read, displayBlock and
+  // height are what the editor writes itself - anything else
+  // (controllerName, class, busy) has no place in the design, and is said.
+  // Not for a view read from a class: src/clas.js keeps those as ABAP
+  if (!options.events) {
+    for (const [k, v] of Object.entries(doc.attrs)) {
+      if (/^xmlns(:|$)/.test(k) || skipAttrs.has(k)) continue;
+      if ((k === 'displayBlock' && v === 'true') || (k === 'height' && v === '100%')) continue;
+      report.attributes.push(`View.${k}`);
+    }
+  }
   for (const ch of doc.children) {
     const node = convert(ch, scope0, null);
     if (node) design.root.aggs.content.push(node);
@@ -306,7 +317,14 @@ export function fromXml(src, base, options = {}) {
       if (k === 'id') { report.ids += 1; continue; }
       const named = options.events && /^\.onEvent\('([A-Z0-9_]+)'\)$/.exec(v);
       if (named) { node.events[k] = named[1]; continue; }
-      if ((c && c.events && c.events.includes(k)) || /^\s*\.[A-Za-z_$]/.test(v)) { report.handlers.push(`${local}.${k}`); continue; }
+      // A controller's handler has no place in an abap2UI5 view: the value
+      // of an event - and, where the catalogue does not know the attribute,
+      // a value shaped like one (.onPress, .util.fmt(1)). A property's text
+      // that starts with a dot (".NET export") is text; and a view read
+      // from a class has its events written as .onEvent( ), nothing else
+      const isEvent = c && c.events && c.events.includes(k);
+      const isProp = c && c.props && c.props[k];
+      if (isEvent || (!isProp && !options.events && /^\s*\.[A-Za-z_$][\w$.]*\s*(\(.*\))?\s*$/s.test(v))) { report.handlers.push(`${local}.${k}`); continue; }
       node.props[k] = isBinding(v) ? bindingValue(v, k, bindable.includes(k), rowTable) : { m: 's', v: unescapeBindingLiteral(v) };
     }
     if (el.text && c && c.props && c.props.text && !node.props.text) node.props.text = { m: 's', v: el.text };
@@ -327,7 +345,10 @@ export function fromXml(src, base, options = {}) {
     for (const ch of el.children) {
       const chScope = nsScope(scope, ch);
       const [chNs, chLocal] = qname(ch.name, chScope);
-      const isAgg = /^[a-z]/.test(chLocal) && chNs === ns;
+      // an aggregation is named in lower case, in its control's namespace -
+      // and a control's name starts in upper case: html:span inside
+      // html:div is an element inside an element, not an aggregation of it
+      const isAgg = /^[a-z]/.test(chLocal) && chNs === ns && /^[A-Z]/.test(local);
       if (isAgg) {
         for (const g of ch.children) {
           const sub = convert(g, chScope, tableOf(chLocal));

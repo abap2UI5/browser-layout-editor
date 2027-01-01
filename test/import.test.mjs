@@ -103,3 +103,25 @@ test('malformed views fail with a reason', () => {
   assert.throws(() => fromXml(VIEW('<Page><Text></Page>'), base()), /does not close/);
   assert.throws(() => fromXml(VIEW('<x:Thing/>'), base()), /not declared/);
 });
+
+test('an element inside an element of its namespace is a child, not an aggregation: nested HTML stays', () => {
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:html="http://www.w3.org/1999/xhtml"><Page><html:div class="box"><html:span class="x"/><html:br/></html:div><content><Text text="in"/></content></Page></mvc:View>', base());
+  const [div, text] = first(d).aggs.content;
+  assert.equal(div.type, 'html:div');
+  assert.deepEqual(Object.values(div.aggs).flat().map((n) => n.type), ['html:span', 'html:br']);
+  // a control's aggregation still is one
+  assert.equal(text.type, 'Text');
+  const xml = toXml(d);
+  assert.ok(xml.includes('<html:span class="x"/>') && xml.includes('<html:br/>'), xml);
+});
+
+test('what the View itself carries and the editor has no place for is said, and a text that starts with a dot is text', () => {
+  const d = fromXml('<mvc:View controllerName="my.app.Main" class="sapUiSizeCompact" displayBlock="true" height="100%" xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page><Text text=".NET developer"/><Button text="Go" press=".onGo"/><Shell title=".onTitle"/></Page></mvc:View>', base());
+  const [text] = first(d).aggs.content;
+  assert.deepEqual(text.props.text, { m: 's', v: '.NET developer' });
+  const r = importReport();
+  assert.deepEqual(r.attributes, ['View.controllerName', 'View.class']);
+  // an event's handler, and a handler-shaped value on a control the catalogue does not know
+  assert.deepEqual(r.handlers, ['Button.press', 'Shell.title']);
+  assert.ok(toXml(d).includes('<Text text=".NET developer"/>'));
+});

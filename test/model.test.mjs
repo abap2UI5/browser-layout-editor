@@ -637,3 +637,41 @@ test('an enumeration bound to an empty sample value is a problem: UI5 fails the 
   d.attributes[1].value = '';
   assert.match(errors(d)[0], /^StandardListItem\.type is bound to state, which is empty - UI5 fails the view on an empty type; it takes /);
 });
+
+test('a stored design with rows of another shape is put right, not left to throw', async () => {
+  const { normalizeDesign, previewModel, createDesign } = await import('../src/model.js');
+  const d = createDesign();
+  d.attributes = [
+    { name: 't_rows', type: 'table', fields: [{ name: 'NAME', type: 'string' }, { name: 'KIDS', type: 'table', fields: [{ name: 'X', type: 'string' }] }], rows: [{ NAME: { a: 1 }, KIDS: 'none' }, { NAME: 'b', KIDS: [{ X: '1', }, null, 'x'] }, 'row', { NAME: 'c' }] },
+    { name: 'title', type: 'string', value: { no: 'text' } },
+  ];
+  normalizeDesign(d);
+  assert.deepEqual(d.attributes[0].rows, [{ NAME: '', KIDS: [] }, { NAME: 'b', KIDS: [{ X: '1' }] }, { NAME: 'c', KIDS: [] }]);
+  assert.equal(d.attributes[1].value, '');
+  assert.deepEqual(previewModel(d).T_ROWS[1].KIDS, [{ X: '1' }]);
+});
+
+test('a decimal on the canvas is the number the class holds: rounded on its digits, half away from zero', async () => {
+  const { previewModel, createDesign, checkAttributeName } = await import('../src/model.js');
+  const d = createDesign();
+  const values = { '1.005': 1.01, '-1.005': -1.01, '2.675': 2.68, '-0.125': -0.13, '0.125': 0.13, '1.004': 1, '12.5': 12.5, '7': 7, '.125': 0.13, '1e2': 100, '-0.001': 0, '': 0, abc: 0 };
+  d.attributes = Object.keys(values).map((value, i) => ({ name: `dec${i}`, type: 'decimal', value }));
+  const model = previewModel(d);
+  assert.deepEqual(Object.keys(values).map((v, i) => [v, model[`DEC${i}`]]), Object.entries(values));
+  assert.ok(Object.is(model.DEC10, 0), 'no -0');
+  // the constants the class compares a flag with are not names for an attribute
+  assert.match(checkAttributeName('abap_true'), /taken/);
+  assert.match(checkAttributeName('abap_false'), /taken/);
+});
+
+test('pasted rows: a quoted cell keeps its line break and its separator, whatever separates the cells', async () => {
+  const { parseSampleRows } = await import('../src/model.js');
+  const fields = [{ name: 'NAME', type: 'string' }, { name: 'QTY', type: 'int' }];
+  assert.deepEqual(parseSampleRows('NAME\tQTY\n"line1\nline2"\t1\nplain\t2\n', fields, true).rows, [{ NAME: 'line1\nline2', QTY: '1' }, { NAME: 'plain', QTY: '2' }]);
+  assert.deepEqual(parseSampleRows('NAME\tQTY\n"say ""hi"""\t1', fields, true).rows, [{ NAME: 'say "hi"', QTY: '1' }]);
+  assert.deepEqual(parseSampleRows('NAME;QTY\r\n"a;b\r\nc";1\r\n\r\nd;2', fields, true).rows, [{ NAME: 'a;b\nc', QTY: '1' }, { NAME: 'd', QTY: '2' }]);
+  // a quote nothing closes is a character: the rows after it stay rows
+  assert.deepEqual(parseSampleRows('"open\t1\nnext\t2', fields, false).rows, [{ NAME: '"open', QTY: '1' }, { NAME: 'next', QTY: '2' }]);
+  // and a quote inside a cell never opens one
+  assert.deepEqual(parseSampleRows('5" nail,3', fields, false).rows, [{ NAME: '5" nail', QTY: '3' }]);
+});

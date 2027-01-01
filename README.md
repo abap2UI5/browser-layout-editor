@@ -108,8 +108,9 @@ Also in the editor:
   `WHEN` branch in `on_event`. The *Changes* tab next to the class shows,
   line by line, what the export changes in the class as it was opened. A
   view attribute the editor cannot edit
-  (`client->check_app_prev_stack( )`, a `COND #( )`, an `id`) is kept as
-  ABAP on its control and written back unchanged; the dialog after the
+  (`client->check_app_prev_stack( )`, a `COND #( )`, an `id`, a binding
+  of a structure's component such as `client->_bind( ms_head-name )`) is
+  kept as ABAP on its control and written back unchanged; the dialog after the
   import lists it, and lists what could not be imported at all (a public
   attribute of a type the *Data* tab has not, attributes of the View
   element). A class that builds no view, or more than one, is refused

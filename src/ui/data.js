@@ -120,7 +120,11 @@ function attrCard(a, idx) {
             }),
           }, options(ATTRIBUTE_TYPES, f.type)),
           moveButtons('field', fi, fieldList.length - 1, (delta) => commit((dd) => { moveItem(fieldsAt(dd.attributes[idx], fieldPath), fi, delta); })),
-          h('button', { class: 'icon danger', 'aria-label': 'Delete field', title: 'Delete field', onclick: () => commit((dd) => { fieldsAt(dd.attributes[idx], fieldPath).splice(fi, 1); }) }, '✕')));
+          h('button', { class: 'icon danger', 'aria-label': 'Delete field', title: 'Delete field', onclick: () => commit((dd) => {
+            // with its values: a field of that name added later starts empty
+            const [gone] = fieldsAt(dd.attributes[idx], fieldPath).splice(fi, 1);
+            for (const r of rowsOfLevel(dd.attributes[idx].rows, fieldPath)) delete r[gone.name];
+          }) }, '✕')));
         if (f.type === 'table') box.append(fieldsEditor(f.fields || [], [...fieldPath, f.name]));
       });
       box.append(h('button', {

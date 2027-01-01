@@ -194,7 +194,42 @@ function textPieces(s, width, release) {
   return release === '702' && pieces.length === 1 && Object.values(CHAR_CONST).includes(pieces[0]) ? ['``', ...pieces] : pieces;
 }
 
-function attrExpr(value, release, width = PIECE_WIDTH) {
+// The path of an attribute in a ƒx value, as attributeUsage( ) of
+// src/model.js finds it: /NAME after a brace, a quote, `$`, a colon or a
+// blank - {/NAME}, {= ${/NAME} }, {path:'/NAME'}
+const EXPR_PATH = /([{'"$:\s])\/([A-Za-z0-9_]+)(?![\w/])/g;
+
+// A ƒx value as the operands of one `v =`: text, and for every path of an
+// attribute of the class client->_bind_path( name ) in its place. The call
+// returns the path - the view is the same text - and it is what binds the
+// attribute: abap2UI5 sends only what the class bound, so an attribute a
+// view names in expressions alone would be missing in the app's model.
+// `names`: the attributes of the class by their path (upper case)
+function exprPieces(text, names, width, release) {
+  const pieces = [];
+  let at = 0;
+  for (const m of text.matchAll(EXPR_PATH)) {
+    const name = names.get(m[2]);
+    if (!name) continue;
+    const upto = m.index + m[1].length;
+    pieces.push(...textPieces(text.slice(at, upto), width, release), `client->_bind_path( ${name} )`);
+    at = upto + 1 + m[2].length;
+  }
+  if (!pieces.length) return textPieces(text, width, release);
+  if (at < text.length) pieces.push(...textPieces(text.slice(at), width, release));
+  return pieces;
+}
+
+const attributePaths = (design) => new Map((design.attributes || []).filter((a) => a.name).map((a) => [a.name.toUpperCase(), a.name]));
+
+// a value of the view as the ABAP operand the class writes for it, on one
+// line - for who compares it with ABAP that was read (src/clas.js)
+export function valueOperand(value, design) {
+  const expr = attrExpr(value, releaseOf(design), PIECE_WIDTH, attributePaths(design));
+  return expr.raw !== undefined ? expr.raw : expr.pieces.join(' && ');
+}
+
+function attrExpr(value, release, width = PIECE_WIDTH, names = new Map()) {
   switch (value.m) {
     case 's': {
       const s = String(value.v ?? '');
@@ -210,7 +245,7 @@ function attrExpr(value, release, width = PIECE_WIDTH) {
       }
       return { p: 'v', pieces: [`client->_bind( ${value.v} )`] };
     case 'f': return { p: 'v', pieces: [abapString(`{${value.v}}`)] };
-    case 'x': return { p: 'v', pieces: textPieces(value.v, width, release) };
+    case 'x': return { p: 'v', pieces: exprPieces(String(value.v ?? ''), names, width, release) };
     // ABAP as it stands, from a class that was opened (src/clas.js): the
     // writer re-anchors a value that runs over several lines
     case 'raw': return { p: value.key || 'v', raw: value.v };
@@ -227,6 +262,7 @@ function attrExpr(value, release, width = PIECE_WIDTH) {
 // is not the usual one (viewChain).
 export function viewTree(design, widths = new Map()) {
   const release = releaseOf(design);
+  const names = attributePaths(design);
   const attr = ([name, expr]) => (expr.raw !== undefined ? { name, key: expr.p, raw: expr.raw } : { name, key: expr.p, pieces: expr.pieces });
 
   const viewAttrs = usedNamespaces(design).map((ns) => [ns ? `xmlns:${ns}` : 'xmlns', attrExpr({ m: 's', v: namespaceUri(design, ns) }, release)]);
@@ -238,7 +274,7 @@ export function viewTree(design, widths = new Map()) {
     for (const [name, value] of Object.entries(node.props || {})) {
       if (!value || (value.m === 's' && (value.v === '' || value.v == null))) continue;
       if ((value.m === 'b' || value.m === 'f' || value.m === 'x') && !value.v) continue;
-      attrs.push([name, attrExpr(value, release, widths.get(node.id))]);
+      attrs.push([name, attrExpr(value, release, widths.get(node.id), names)]);
     }
     for (const [ev, name] of Object.entries(node.events || {})) {
       if (name) attrs.push([ev, { p: 'v', pieces: [`client->_event( ${abapString(name)} )`] }]);

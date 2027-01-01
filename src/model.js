@@ -84,13 +84,22 @@ export function normalizeDesign(d) {
     if (f.type === 'table') f.fields = fieldsOf(f.fields);
     return f;
   });
+  // rows are records; the cell of a table field is a list of rows again,
+  // every other cell a single value
+  const rowsOf = (fields, rows) => (Array.isArray(rows) ? rows : []).filter(isRecord).map((r) => {
+    for (const f of fields) {
+      if (f.type === 'table') r[f.name] = rowsOf(f.fields, r[f.name]);
+      else if (r[f.name] != null && typeof r[f.name] === 'object') r[f.name] = '';
+    }
+    return r;
+  });
   for (const a of d.attributes) {
     a.name = String(a.name || '');
     if (!ATTRIBUTE_TYPES.includes(a.type)) a.type = 'string';
     if (a.type === 'table') {
       a.fields = fieldsOf(a.fields);
-      a.rows = Array.isArray(a.rows) ? a.rows.filter((r) => r && typeof r === 'object') : [];
-    }
+      a.rows = rowsOf(a.fields, a.rows);
+    } else if (a.value != null && typeof a.value === 'object') a.value = '';
   }
   d.root.id = 'root';
   d.root.type = 'mvc:View';
@@ -133,6 +142,11 @@ const VALUE_MODES = ['s', 'b', 'f', 'x'];
 // type is what a node cannot do without - the file is refused. Everything
 // else is brought into shape: a property is a value { m, v } (a bare text
 // is a static one), an event a name, an aggregation a list of nodes
+export function normalizeNode(n) {
+  nodeShape(n);
+  return n;
+}
+
 function nodeShape(n) {
   if (!isRecord(n) || typeof n.type !== 'string' || !n.type.trim()) throw new Error('not a designer file');
   const props = {};
@@ -420,12 +434,25 @@ export function duplicateNode(design, id) {
   const hit = findNode(design.root, id);
   if (!hit || !hit.parent) return null;
   const copy = clone(hit.node);
-  walk(copy, (n) => { n.id = newId(); });
+  const ids = new Map();
+  walk(copy, (n) => { const was = n.id; n.id = newId(); ids.set(was, n.id); });
   const list = hit.parent.aggs[hit.agg];
   const c = getControl(hit.parent.type);
   if (c && c.aggs && c.aggs[hit.agg] && c.aggs[hit.agg].single) return null;
   list.splice(hit.index + 1, 0, copy);
+  copyKeptAbap(design, design.abap && design.abap.raw, ids);
   return copy.id;
+}
+
+// An opened class keeps ABAP by node (design.abap.raw, src/clas.js): copies
+// of nodes (`ids`: original id -> copy's id) get what their originals have
+// in `raw` - all but an `id`, which a view has once
+export function copyKeptAbap(design, raw, ids) {
+  if (!raw || !design.abap || !design.abap.raw) return;
+  for (const [was, now] of ids) {
+    const own = (raw[was] || []).filter((a) => a.name !== 'id');
+    if (own.length) design.abap.raw[now] = clone(own);
+  }
 }
 
 // the controls `ids`, side by side in one parent, into a new control of
@@ -463,31 +490,45 @@ export function moveItem(list, index, delta) {
 // header the columns fill the scalar fields in their order, and what is
 // left over is counted in `ignored`. Returns { rows, added, ignored }.
 export function parseSampleRows(text, fields, header) {
-  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  if (!lines.length) return { rows: [], added: [], ignored: 0 };
-  const sep = lines.some((l) => l.includes('\t')) ? '\t' : lines[0].includes(';') ? ';' : ',';
-  const cells = (line) => {
-    if (sep === '\t') return line.split('\t');
-    const out = [];
+  const all = String(text || '').replace(/\r\n?/g, '\n');
+  if (!all.trim()) return { rows: [], added: [], ignored: 0 };
+  const sep = all.includes('\t') ? '\t' : all.split('\n').find((l) => l.trim()).includes(';') ? ';' : ',';
+  // The lines, each as its cells. A quote that opens a cell runs to the
+  // quote that closes it - over a separator and over a line end: a
+  // spreadsheet quotes the cell that holds a line break, whatever the
+  // separator. A quote nothing closes is a character like any other
+  const lines = [];
+  const literal = new Set();
+  for (let done = false; !done;) {
+    lines.length = 0;
+    let line = [];
     let cur = '';
+    let opened = -1;
     let quoted = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
+    let closed = false;
+    const endCell = () => { line.push(cur); cur = ''; closed = false; };
+    for (let i = 0; i < all.length; i++) {
+      const ch = all[i];
       if (quoted) {
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') quoted = false; else cur += ch;
-      } else if (ch === '"' && !cur.trim()) { quoted = true; cur = ''; } else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch;
+        if (ch === '"' && all[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') { quoted = false; closed = true; } else cur += ch;
+      } else if (ch === '"' && !cur.trim() && !closed && !literal.has(i)) { quoted = true; opened = i; cur = ''; } else if (ch === sep) endCell();
+      else if (ch === '\n') { endCell(); lines.push(line); line = []; } else cur += ch;
     }
-    out.push(cur);
-    return out;
-  };
+    if (quoted) { literal.add(opened); continue; }
+    endCell();
+    lines.push(line);
+    done = true;
+  }
+  // a line without a cell that holds something is no row
+  const filled = lines.filter((cells) => cells.some((c) => c.trim()));
+  if (!filled.length) return { rows: [], added: [], ignored: 0 };
   const scalar = fields.filter((f) => f.type !== 'table');
   const added = [];
   let columns;
-  let body = lines;
+  let body = filled;
   if (header) {
-    body = lines.slice(1);
-    columns = cells(lines[0]).map((raw) => {
+    body = filled.slice(1);
+    columns = filled[0].map((raw) => {
       let name = raw.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
       if (!name) return null;
       if (!/^[A-Z]/.test(name)) name = `F_${name}`;
@@ -502,9 +543,9 @@ export function parseSampleRows(text, fields, header) {
     columns = scalar;
   }
   let ignored = 0;
-  const rows = body.filter((l) => l.trim()).map((l) => {
+  const rows = body.map((cells) => {
     const row = {};
-    cells(l).forEach((v, i) => {
+    cells.forEach((v, i) => {
       const f = columns[i];
       if (!f) { if (v.trim()) ignored += 1; return; }
       const t = v.trim();
@@ -761,7 +802,9 @@ export function renameAttribute(design, from, to) {
 // the names the generated class uses itself - its methods included: an
 // attribute on_event would clash with the method of that name
 const ABAP_RESERVED = new Set(['client', 'view', 'me', 'result', 'super', 'data', 'type', 'table', 'value', 'line', 'index',
-  'view_display', 'on_event', 'model_init', 'main', 'z2ui5_if_app']);
+  'view_display', 'on_event', 'model_init', 'main', 'z2ui5_if_app',
+  // the constants the class seeds and compares a flag with
+  'abap_true', 'abap_false']);
 
 export function checkClassName(name) {
   if (!name) return 'Class name is empty';
@@ -1054,13 +1097,28 @@ function jsRows(fields, rows) {
   });
 }
 
+// The number a p LENGTH 16 DECIMALS 2 holds for the text `t`. Digits as
+// typed reach the class as they are, and ABAP rounds them half away from
+// zero - on the digits, where a JS number has no exact 1.005. Anything else
+// (.5, 1e3) the generator writes with toFixed( ), so that is what counts
+function cents(t) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t);
+  if (m) {
+    const dec = (m[3] || '').padEnd(3, '0');
+    const hundredths = BigInt(m[2] + dec.slice(0, 2)) + (dec[2] >= '5' ? 1n : 0n);
+    return (m[1] ? -1 : 1) * (Number(hundredths) / 100);
+  }
+  const n = Number(t) || 0;
+  return Math.abs(n) < 1e21 ? Number(n.toFixed(2)) : n;
+}
+
 // what abap2UI5 sends for the value model_init seeds: the class rounds a
 // decimal to 2 places and pads a time to seconds, so does the canvas
 function jsValue(type, v) {
   if (type === 'bool') return v === true || v === 'true' || v === 'X';
   // + 0: a -0 is a 0, as abap2UI5 sends it
   if (type === 'int') return v === '' || v == null ? 0 : (parseInt(v, 10) || 0) + 0;
-  if (type === 'decimal') return v === '' || v == null ? 0 : Math.round((Number(String(v).trim()) || 0) * 100) / 100 + 0;
+  if (type === 'decimal') return v === '' || v == null ? 0 : cents(String(v).trim()) + 0;
   // midnight is ABAP's initial time, which abap2UI5 sends as no time
   if (type === 'time') {
     const t = /^\d{2}:\d{2}$/.test(String(v)) ? `${v}:00` : v == null ? '' : String(v);
