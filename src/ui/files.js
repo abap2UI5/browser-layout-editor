@@ -1,10 +1,10 @@
 // New, open, save, import and export: the dialogs and the files.
 import { STARTERS } from '../starters.js';
 import { fromXml, importReport } from '../xml.js';
-import { clone, walk, normalizeDesign, validate, checkAttributeName } from '../model.js';
+import { clone, walk, normalizeDesign, checkAttributeName } from '../model.js';
 import { copyText } from './code.js';
 import { fileName } from '../abap.js';
-import { fromClass, classReport, classFiles, generateClassSource, sourceUrl, repoClassUrl } from '../clas.js';
+import { fromClass, classReport, classFiles, generateClassSource, problems, sourceUrl, repoClassUrl } from '../clas.js';
 import { playgroundLink, vscodeLink, filesFromPlaygroundFragment, PLAYGROUND_URL } from '../handoff.js';
 import { TOOLS, WORDS, toolUrl } from '../family.js';
 import { withStoredRelease } from './release.js';
@@ -353,7 +353,7 @@ export function saveDesign() {
 
 export async function exportZip() {
   const d = state.design;
-  const errors = validate(d).filter((i) => i.level === 'error');
+  const errors = problems(d).filter((i) => i.level === 'error');
   if (errors.length) {
     const go = await choose(`${errors.length} problem(s) - the class may not activate`, [
       h('ul', {}, errors.slice(0, 5).map((e) => h('li', { text: e.text }))),

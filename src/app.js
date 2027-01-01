@@ -10,9 +10,9 @@
 // module, which renders the panels (src/ui/*.js).
 import { validate, checkClassName, normalizeDesign } from './model.js';
 import { generateClass, fileName } from './abap.js';
-import { generateClassSource } from './clas.js';
+import { generateClassSource, problems } from './clas.js';
 import { toXml } from './xml.js';
-import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
+import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, freshDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
 import { $, toast, toastError, download } from './ui/dom.js';
 import { renderInsert, renderInsertTarget, onInsertKey } from './ui/insert.js';
 import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/layers.js';
@@ -363,8 +363,21 @@ state.selected = state.design.root.aggs.content && state.design.root.aggs.conten
 wire();
 setView(state.view);
 renderInsert();
-renderAll();
+// The stored design is rendered at every start. One that normalizeDesign( )
+// took and a panel still cannot render would end the start here, each time,
+// with no way back but clearing the browser's store: the editor starts with
+// the form instead and says so. The stored one stays until the first edit.
+let unreadable = null;
+try {
+  renderAll();
+} catch (err) {
+  unreadable = err;
+  state.design = freshDesign();
+  state.selected = state.design.root.aggs.content[0].id;
+  renderAll();
+}
 loadPreview();
+if (unreadable) toastError(`The design stored in this browser cannot be shown (${unreadable.message}) - the editor started with a new one.`);
 
 // a class to open: ?src=<raw GitHub URL> (the playground's parameter) or
 // ?class=<name>&repo=<owner/repo>[&ref=<branch>][&path=<folder>]
@@ -402,4 +415,4 @@ if (!fromLink) {
 window.addEventListener('hashchange', () => closeFirstSteps(false));
 
 // for the browser tests and the curious: the state and the generators
-window.designer = { state, generateClass, generateClassSource, toXml, validate, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl, undo, redo };
+window.designer = { state, generateClass, generateClassSource, toXml, validate, problems, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl, undo, redo };

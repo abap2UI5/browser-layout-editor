@@ -241,8 +241,11 @@ test('a shared link carries the design, Recent brings the replaced one back', as
   await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_SHARED'; }));
   await page.locator('#btnExport').click();
   await page.locator('#btnShare').click();
-  const url = await page.evaluate(() => navigator.clipboard.readText());
-  expect(url).toContain('#d=');
+  // the link is packed and copied after the click returns: read the
+  // clipboard until the link is in it
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(copied).toContain('#d=');
+  const url = await copied();
   await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_BEFORE'; }));
   // a second tab opens the link: it finds ZCL_BEFORE in the browser store,
   // the link replaces it, Recent brings it back
@@ -572,4 +575,44 @@ test('Ctrl+S keeps the design as a draft in this browser, never a download', asy
   await page.locator('#toast .toast-action', { hasText: 'Drafts' }).click();
   await expect(page.locator('#dlg')).toContainText('Drafts - kept in this browser');
   expect(downloaded).toBe(false);
+});
+
+test('a design in the browser store with a node that cannot be rendered does not keep the editor from starting', async ({ page, ui5 }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    if (window.top !== window || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.clear();
+    localStorage.setItem('abap2ui5-designer:first-steps', 'closed');
+    // a node without a type, and a property that is no value
+    localStorage.setItem('abap2ui5-designer:design', JSON.stringify({ version: 1, className: 'ZCL_BROKEN', root: { aggs: { content: [{ type: 'Page', props: { title: 7 }, aggs: { content: [{ props: {} }] } }] } } }));
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  // the form the editor starts with when the store holds nothing it can use
+  await expect(page.locator('#className')).toHaveValue('ZCL_MY_FORM');
+  await expect(page.locator('#code')).toContainText('CLASS zcl_my_form DEFINITION PUBLIC.');
+  // and the editor is wired: a menu opens
+  await page.locator('#btnFile').click();
+  await expect(page.locator('#fileMenu')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a sample row that leaves an enumeration empty is a problem, named before the export', async ({ designer: page }) => {
+  await page.locator('#btnFile').click();
+  await page.locator('#btnNew').click();
+  await page.locator('#dlg .starter', { hasText: 'Master-detail' }).click();
+  await waitRendered(page);
+  await expect(page.locator('#issueCount')).toBeHidden();
+  // "+ Row" in the Data tab: a row that sets nothing, so the state the list
+  // item's infoState is bound to is empty - no sap.ui.core.ValueState
+  await page.locator('[data-panel="data"]').click();
+  await page.locator('#dataPanel').getByRole('button', { name: '+ Row', exact: true }).first().click();
+  await expect(page.locator('#issueCount')).toHaveText('1');
+  await page.locator('[data-panel="issues"]').click();
+  await expect(page.locator('#issuesPanel .issue.error')).toContainText('leaves STATE empty - UI5 fails the view on an empty infoState');
+  // the line leads to the control
+  await page.locator('#issuesPanel .issue.error').click();
+  await expect(selectedType(page)).toHaveText('StandardListItem');
 });

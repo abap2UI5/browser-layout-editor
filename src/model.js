@@ -63,7 +63,7 @@ const MIGRATIONS = {
 };
 
 export function normalizeDesign(d) {
-  if (!d || typeof d !== 'object' || !d.root || typeof d.version !== 'number') throw new Error('not a designer file');
+  if (!isRecord(d) || !isRecord(d.root) || typeof d.version !== 'number') throw new Error('not a designer file');
   if (d.version > DESIGN_VERSION) throw new Error(`a design of version ${d.version} - this editor reads up to ${DESIGN_VERSION}`);
   while (d.version < DESIGN_VERSION) {
     const step = MIGRATIONS[d.version + 1];
@@ -94,17 +94,64 @@ export function normalizeDesign(d) {
   }
   d.root.id = 'root';
   d.root.type = 'mvc:View';
+  // every node in the shape the canvas, the panels and the generators read
+  // without asking: a design that is stored is rendered at every start, so
+  // one broken node would keep the editor from starting for good
+  nodeShape(d.root);
+  if (!Array.isArray(d.root.aggs.content)) d.root.aggs.content = [];
+  if (d.namespaces !== undefined && !isRecord(d.namespaces)) delete d.namespaces;
+  // the class a design was imported from: its source and where the chain
+  // stood in it - without both the design is generated as one drawn here
+  const abap = d.abap;
+  const chain = abap && abap.chain;
+  const whole = isRecord(abap) && typeof abap.source === 'string' && isRecord(chain)
+    && [chain.start, chain.end, chain.indent].every((n) => Number.isInteger(n) && n >= 0)
+    && chain.start <= chain.end && chain.end <= abap.source.length;
+  if (abap !== undefined && !whole) delete d.abap;
+  else if (abap) {
+    // the attributes kept as ABAP, by node: [{ name, key, abap }]
+    abap.raw = Object.fromEntries(Object.entries(isRecord(abap.raw) ? abap.raw : {})
+      .filter(([, kept]) => Array.isArray(kept))
+      .map(([id, kept]) => [id, kept.filter((a) => isRecord(a) && typeof a.name === 'string' && typeof a.abap === 'string')]));
+    abap.declared = (Array.isArray(abap.declared) ? abap.declared : []).filter((name) => typeof name === 'string');
+    if (!Number.isInteger(abap.insertAt)) abap.insertAt = null;
+  }
   const seen = new Set(['root']);
   walk(d.root, (n) => {
-    n.props = n.props || {};
-    n.events = n.events || {};
-    n.aggs = n.aggs || {};
     if (n.id === 'root') return true;
     if (typeof n.id !== 'string' || !/^n[0-9a-z]+$/.test(n.id) || seen.has(n.id)) n.id = newId();
     seen.add(n.id);
     return true;
   });
   return d;
+}
+
+const isRecord = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const VALUE_MODES = ['s', 'b', 'f', 'x'];
+
+// One node of a design that comes from outside, and the nodes below it: a
+// type is what a node cannot do without - the file is refused. Everything
+// else is brought into shape: a property is a value { m, v } (a bare text
+// is a static one), an event a name, an aggregation a list of nodes
+function nodeShape(n) {
+  if (!isRecord(n) || typeof n.type !== 'string' || !n.type.trim()) throw new Error('not a designer file');
+  const props = {};
+  for (const [name, value] of Object.entries(isRecord(n.props) ? n.props : {})) {
+    if (isRecord(value) && VALUE_MODES.includes(value.m)) {
+      if (value.m !== 's') value.v = value.v == null ? '' : String(value.v);
+      else if (value.v == null || typeof value.v === 'object') value.v = '';
+      props[name] = value;
+    } else if (['string', 'number', 'boolean'].includes(typeof value)) props[name] = { m: 's', v: value };
+  }
+  n.props = props;
+  n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([, name]) => typeof name === 'string'));
+  const aggs = {};
+  for (const [agg, children] of Object.entries(isRecord(n.aggs) ? n.aggs : {})) {
+    if (!Array.isArray(children)) continue;
+    aggs[agg] = children;
+    children.forEach(nodeShape);
+  }
+  n.aggs = aggs;
 }
 
 // The prefix a library gets in this design's view: the catalogue's where
@@ -497,6 +544,35 @@ export function rowContext(design, id) {
   return null;
 }
 
+// The sample rows a node is repeated for - the rows of what rowContext( )
+// names: of the table attribute, of a table field in every row above it,
+// and for a tree of every level of its children
+export function contextRows(design, id) {
+  let hit = findNode(design.root, id);
+  while (hit && hit.parent) {
+    const pc = getControl(hit.parent.type);
+    const def = pc && pc.aggs && pc.aggs[hit.agg];
+    const boundAgg = def && def.templateFor ? def.templateFor : hit.agg;
+    const binding = hit.parent.props && hit.parent.props[boundAgg];
+    let rows = null;
+    if (binding && binding.m === 'b') {
+      const attr = design.attributes.find((a) => a.name === binding.v);
+      if (attr && attr.type === 'table') rows = attr.rows || [];
+    }
+    if (binding && binding.m === 'f') {
+      const outer = rowContext(design, hit.parent.id);
+      const field = outer && outer.fields.find((f) => f.name === binding.v);
+      if (field && field.type === 'table') rows = contextRows(design, hit.parent.id).flatMap((r) => (Array.isArray(r[binding.v]) ? r[binding.v] : []));
+    }
+    if (rows) {
+      const below = (list) => list.flatMap((r) => [r, ...below(Array.isArray(r[binding.arr]) ? r[binding.arr] : [])]);
+      return binding.arr ? below(rows) : rows;
+    }
+    hit = findNode(design.root, hit.parent.id);
+  }
+  return [];
+}
+
 // the field a tree repeats its children from: the first table field of
 // the rows - none for a flat tree
 export function childrenField(table) {
@@ -743,11 +819,26 @@ export function validate(design) {
       }
     }
   }
-  const allTypes = design.attributes.filter((a) => a.type === 'table').flatMap((a) => tableTypes(a).map((t) => [t.name, a.name]));
+  // the row types and the attributes are components of one class, and a
+  // class has one namespace for them: two table fields whose paths spell
+  // the same type (A-B_C and A_B-C), two tables, a type and an attribute
+  const rowType = (a, path) => (path.length ? `${a.name}-${path.join('-')}` : a.name);
   const seenTypes = new Map();
-  for (const [t, owner] of allTypes) {
-    if (seenTypes.has(t) && seenTypes.get(t) !== owner) issues.push({ level: 'error', text: `Tables ${seenTypes.get(t)} and ${owner} share the row type ${t} - rename one` });
-    seenTypes.set(t, seenTypes.get(t) || owner);
+  for (const a of design.attributes.filter((x) => x.type === 'table')) {
+    for (const t of tableTypes(a)) {
+      const first = seenTypes.get(t.name);
+      if (!first) { seenTypes.set(t.name, { attr: a, path: t.path }); continue; }
+      issues.push({
+        level: 'error',
+        text: first.attr === a
+          ? `Table ${a.name}: ${rowType(a, first.path)} and ${rowType(a, t.path)} share the row type ${t.name} - rename one of the fields`
+          : `Tables ${first.attr.name} and ${a.name} share the row type ${t.name} - rename one`,
+      });
+    }
+  }
+  for (const a of design.attributes) {
+    const clash = seenTypes.get(a.name);
+    if (clash) issues.push({ level: 'error', text: `Attribute ${a.name} has the name of the row type of ${rowType(clash.attr, clash.path)} - rename one` });
   }
   const attrByName = new Map(design.attributes.map((a) => [a.name, a]));
   for (const a of design.attributes) {
@@ -794,6 +885,9 @@ export function validate(design) {
         const nc = getControl(n.type);
         const def = nc && nc.props && nc.props[p];
         if (def && !isAgg && !attributeFits(def, attr.type)) issues.push({ level: 'warning', text: `${n.type}.${p} is ${def.type}, ${v.v} is ${attr.type}`, node: n.id });
+        if (def && def.type === 'enum' && !isAgg && attr.type === 'string' && isEmpty(attr.value)) {
+          issues.push({ level: 'error', text: `${n.type}.${p} is bound to ${v.v}, which is empty - UI5 fails the view on an empty ${p}${oneOf(def)}`, node: n.id, prop: p });
+        }
       }
       if (v.m === 'f') {
         const ctx = rowContext(design, n.id);
@@ -803,6 +897,13 @@ export function validate(design) {
         else if (!field) issues.push({ level: 'error', text: `${n.type}.${p}: ${ctx.name} has no field ${v.v}`, node: n.id });
         else if (isAgg && field.type !== 'table') issues.push({ level: 'error', text: `${n.type}.${p} repeats the rows of field ${v.v}, which is not a table`, node: n.id });
         else if (!isAgg && field.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table field ${v.v} - a property takes a single value`, node: n.id });
+        else {
+          const pd = nodeDef && nodeDef.props && nodeDef.props[p];
+          const empty = pd && pd.type === 'enum' && !isAgg ? contextRows(design, n.id).filter((r) => isEmpty(r[v.v])).length : 0;
+          if (empty) {
+            issues.push({ level: 'error', text: `${n.type}.${p}: ${empty} row${empty === 1 ? '' : 's'} of ${ctx.name} leave${empty === 1 ? 's' : ''} ${v.v} empty - UI5 fails the view on an empty ${p}${oneOf(pd)}`, node: n.id, prop: p });
+          }
+        }
       }
     }
     for (const [e, name] of Object.entries(n.events || {})) {
@@ -844,6 +945,9 @@ export function validate(design) {
   });
   return issues;
 }
+
+const isEmpty = (v) => v === '' || v == null;
+const oneOf = (def) => (def.values && def.values.length ? `; it takes ${def.values.join(', ')}` : '');
 
 // the range of ABAP's type i
 const INT_MIN = -2147483648n;

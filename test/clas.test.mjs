@@ -13,7 +13,7 @@ import { allDesigns, allDesigns702 } from './fixtures.mjs';
 import { generateClass } from '../src/abap.js';
 import { toXml } from '../src/xml.js';
 import { createDesign, createNode, insertNode, validate, walk, aggNames, clone } from '../src/model.js';
-import { fromClass, classReport, classSource, generateClassSource, classFiles, readViewChain, readPublicSection, readSeeds, sourceUrl, repoClassUrl, maskSource } from '../src/clas.js';
+import { fromClass, classReport, classSource, generateClassSource, classFiles, readViewChain, readPublicSection, readSeeds, sourceUrl, repoClassUrl, maskSource, problems } from '../src/clas.js';
 
 const SAMPLE = new URL('./fixtures/z2ui5_cl_smp_app_493.clas.abap', import.meta.url);
 
@@ -496,4 +496,106 @@ test('an initial date or time in a seed row is no value, as abap2UI5 sends it', 
   const attrs = [{ name: 't_x', type: 'table', fields: [{ name: 'D', type: 'date' }, { name: 'T', type: 'time' }], rows: [] }];
   readSeeds(appClass('', "    t_x = VALUE #( ( d = '00000000' t = '000000' ) ( d = '20240229' t = '123000' ) )."), attrs);
   assert.deepEqual(attrs[0].rows, [{ D: '', T: '' }, { D: '2024-02-29', T: '12:30:00' }]);
+});
+
+test('a view rendered from a variable a later statement declared: the one statement written back declares that variable', () => {
+  const body = (render) => `${viewHead}
+    DATA(page) = view->ele( \`Page\` ).
+    page->tag( \`Text\` )->a( n = \`text\` v = client->_bind( name ) ).
+    client->view_display( ${render} ).`;
+  const d = fromClass(appClass('    DATA name TYPE string.', body('page->stringify( )')), createDesign());
+  const out = generateClassSource(d);
+  // `view` is gone with the statement that declared it; what is left is
+  // `page`, which the class still renders - declared by the chain
+  assert.match(out, /\n {4}DATA\(page\) = z2ui5_cl_ui5_view_builder=>factory\(\n/);
+  assert.ok(!/\bview\s*(=|->)/.test(maskSource(out).replace(/client->view_display/g, '')), out);
+  assert.match(out, /client->view_display\( page->stringify\( \) \)\./);
+  // the chain as a whole is the same view
+  assert.deepEqual(canonical(fromClass(out, createDesign())).root.aggs.content[0].type, 'Page');
+  assert.equal(generateClassSource(fromClass(out, createDesign())), out, 'and is stable from there');
+  // rendered from the first variable: nothing changes
+  const same = generateClassSource(fromClass(appClass('    DATA name TYPE string.', body('view->stringify( )')), createDesign()));
+  assert.match(same, /\n {4}DATA\(view\) = z2ui5_cl_ui5_view_builder=>factory\(\n/);
+  // declared before the chain (7.02, or any release): assigned, not declared again
+  const before = appClass('    DATA name TYPE string.', `    DATA view TYPE REF TO z2ui5_cl_ui5_view_builder.
+    DATA page TYPE REF TO z2ui5_cl_ui5_view_builder.
+    view = z2ui5_cl_ui5_view_builder=>factory(
+        )->ele( n = \`View\` ns = \`mvc\`
+            )->a( n = \`xmlns\` v = \`sap.m\`
+            )->a( n = \`xmlns:mvc\` v = \`sap.ui.core.mvc\` ).
+    page = view->ele( \`Page\` ).
+    page->tag( \`Text\` )->a( n = \`text\` v = client->_bind( name ) ).
+    client->view_display( page->stringify( ) ).`);
+  assert.match(generateClassSource(fromClass(before, createDesign())), /\n {4}page = z2ui5_cl_ui5_view_builder=>factory\(\n/);
+  // two of them cannot be declared by one statement: refused, not written wrong
+  assert.throws(() => fromClass(appClass('    DATA name TYPE string.', `${viewHead}
+    DATA(page) = view->ele( \`Page\` ).
+    page->tag( \`Text\` )->a( n = \`text\` v = client->_bind( name ) ).
+    IF name IS INITIAL.
+      client->view_display( page->stringify( ) ).
+    ELSE.
+      client->view_display( view->stringify( ) ).
+    ENDIF.`), createDesign()), /rendered from more than one variable \(page, view\)/);
+});
+
+test('an attribute kept as ABAP: on one line while that fits, in its author\'s lines where it does not', () => {
+  const rows = Array.from({ length: 8 }, (_, i) => `                        ( \`argument number ${i} that is quite long indeed, really\` )`).join('\n');
+  const src = appClass('    DATA name TYPE string.', `${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->tag( \`Button\`
+                    )->a( n = \`text\`  v = \`Go\`
+                    )->a( n = \`press\` v = client->_event( val   = \`GO\` " the event
+                                               t_arg = VALUE #(
+${rows} ) )
+                )->tag( \`Button\`
+                    )->a( n = \`press\` v = client->_event( val   = \`NO\`
+                                               t_arg = VALUE #( ( \`short\` ) ) ) ).
+    client->view_display( view->stringify( ) ).`);
+  const d = fromClass(src, createDesign());
+  const kept = classReport().kept;
+  assert.equal(kept.length, 2);
+  assert.ok(kept[0].abap.length > 255 && !kept[0].abap.includes('\n'), 'the report shows the operand on one line');
+  const out = generateClassSource(d);
+  out.split('\n').forEach((line, i) => assert.ok(line.length <= 255, `line ${i + 1} is ${line.length} characters long`));
+  assert.ok(!/[ \t]\n/.test(out), 'no line ends in whitespace');
+  // the long one in its lines, its comment left out (a comment is not part of an operand)
+  assert.match(out, /\)->a\( n = `press` v = client->_event\( val {3}= `GO`\n\s+t_arg = VALUE #\(\n/);
+  assert.ok(!out.includes('" the event'));
+  for (let i = 0; i < 8; i++) assert.ok(out.includes(`( \`argument number ${i} that is quite long indeed, really\` )`));
+  // the short one on its line, as every call of the chain
+  assert.ok(out.includes(')->a( n = `press` v = client->_event( val = `NO` t_arg = VALUE #( ( `short` ) ) ) ).'), out);
+  // what was written is read again as the same two attributes
+  fromClass(out, createDesign());
+  assert.deepEqual(classReport().kept.map((k) => k.abap), kept.map((k) => k.abap));
+  assert.deepEqual(problems(d).filter((i) => i.level === 'error'), []);
+  // an attribute kept as ABAP that is one line of more than 255 characters
+  // cannot be cut here: the line is a problem, not a silent export
+  const one = fromClass(appClass('    DATA name TYPE string.', `${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->tag( \`Button\`
+                    )->a( n = \`press\` v = client->_event( val = \`GO\` t_arg = VALUE #( ${Array.from({ length: 8 }, (_, i) => `( \`argument number ${i} that is quite long indeed\` )`).join(' ')} ) ) ).
+    client->view_display( view->stringify( ) ).`), createDesign());
+  assert.match(problems(one).filter((i) => i.level === 'error')[0].text, /^Line \d+ of the class has \d+ characters, ABAP takes 255/);
+});
+
+test('sample values the opened class does not seed are named: the export leaves model_init to its author', () => {
+  const src = appClass('    DATA name TYPE string.\n    DATA t_x TYPE STANDARD TABLE OF ty_s_x WITH EMPTY KEY.', `    name = \`Ada\`.
+    t_x = VALUE #( ( a = \`1\` ) ).
+${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->tag( \`Text\`
+                    )->a( n = \`text\` v = client->_bind( name ) ).
+    client->view_display( view->stringify( ) ).`).replace('    INTERFACES z2ui5_if_app.', '    INTERFACES z2ui5_if_app.\n    TYPES:\n      BEGIN OF ty_s_x,\n        a TYPE string,\n      END OF ty_s_x.');
+  const d = fromClass(src, createDesign());
+  assert.deepEqual(d.attributes.map((a) => [a.name, a.value ?? a.rows]), [['name', 'Ada'], ['t_x', [{ A: '1' }]]]);
+  assert.deepEqual(classSource(d).notes, [], 'as it came: the class seeds what the canvas shows');
+  // an attribute the editor adds, with a value; a value and a row changed
+  d.attributes.push({ name: 'city', type: 'string', value: 'Walldorf' });
+  d.attributes.push({ name: 'empty', type: 'string', value: '' });
+  d.attributes[0].value = 'Grace';
+  d.attributes[1].rows.push({ A: '2' });
+  const { source, notes } = classSource(d);
+  assert.deepEqual(notes, ['the sample values of name, t_x, city show on the canvas only - model_init is the class\'s own, set them there']);
+  assert.match(source, /\n {4}DATA city TYPE string\.\n/);
+  assert.ok(!source.includes('Walldorf') && !source.includes('Grace'), 'no line of model_init is written');
 });

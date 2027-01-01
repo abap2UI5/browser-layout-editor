@@ -1,10 +1,11 @@
 // The Data panel: the attributes of the class with their sample values,
 // and the Problems panel.
 import {
-  walk, findNode, rowContext, attributeUsage, renameAttribute, validate, checkAttributeName, checkFieldName, ATTRIBUTE_TYPES,
+  walk, findNode, rowContext, attributeUsage, renameAttribute, checkAttributeName, checkFieldName, ATTRIBUTE_TYPES,
   moveItem, parseSampleRows, bindListToTable,
 } from '../model.js';
 import { getControl } from '../catalog.js';
+import { problems } from '../clas.js';
 import { state, commit, select } from './store.js';
 import { $, h, options, toast, choose, dialog, rememberFocus, restoreFocus } from './dom.js';
 import { newTableAttribute, newAttributeFor } from './edit.js';
@@ -16,7 +17,9 @@ export function renderData() {
   const focus = rememberFocus(box);
   box.replaceChildren();
   const d = state.design;
-  box.append(h('p', { class: 'hint', text: 'Public attributes of the class, bound with client->_bind( ). The values seed model_init and the canvas.' }));
+  // an opened class keeps its model_init: the export writes none of it
+  const opened = !!(d.abap && d.abap.source);
+  box.append(h('p', { class: 'hint', text: `Public attributes of the class, bound with client->_bind( ). ${opened ? 'The values show on the canvas; the opened class seeds its own in model_init, which the export leaves as it is.' : 'The values seed model_init and the canvas.'}` }));
   d.attributes.forEach((a, idx) => box.append(attrCard(a, idx)));
   box.append(h('div', { class: 'add-row' },
     h('button', { onclick: () => addAttribute('string') }, '+ Attribute'),
@@ -38,6 +41,7 @@ function addAttribute(type) {
 
 function attrCard(a, idx) {
   const d = state.design;
+  const opened = !!(d.abap && d.abap.source);
   const upd = (fn, key) => commit((dd) => fn(dd.attributes[idx], dd), { mergeKey: key, keepFocus: true });
   const uses = attributeUsage(d, a.name);
   const nameIn = h('input', {
@@ -146,7 +150,7 @@ function attrCard(a, idx) {
       });
       return table;
     };
-    card.append(h('div', { class: 'hint', style: 'margin:8px 0 0', text: 'Sample rows - they seed model_init and the canvas' }),
+    card.append(h('div', { class: 'hint', style: 'margin:8px 0 0', text: opened ? 'Sample rows - they show on the canvas' : 'Sample rows - they seed model_init and the canvas' }),
       h('div', { class: 'rows-wrap' }, rowsTable(a.fields, a.rows, [])),
       h('div', { class: 'add-row', style: 'margin-top:6px' },
         h('button', { onclick: () => commit((dd) => { (dd.attributes[idx].rows = dd.attributes[idx].rows || []).push({}); }) }, '+ Row'),
@@ -275,7 +279,7 @@ function applyFix(fix) {
 }
 
 export function renderIssues() {
-  const issues = validate(state.design);
+  const issues = problems(state.design);
   const errors = issues.filter((i) => i.level === 'error').length;
   const warns = issues.filter((i) => i.level === 'warning').length;
   const badge = $('#issueCount');

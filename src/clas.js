@@ -35,10 +35,19 @@
 // declared at the end of the PUBLIC SECTION, and an event the editor named
 // gets its WHEN branch in the CASE of on_event. A design without `abap` is
 // generated as always.
+// The chain is written as ONE statement, which declares one variable: the
+// one the class renders the view from - `page` where a split chain ends in
+// `page->stringify( )` (two of them: the import refuses). An attribute kept
+// as ABAP stands on the line of its call; one that would pass 255
+// characters there is written in the lines its author wrote it in.
+// model_init stays the author's: sample values set in the editor that the
+// class does not seed show on the canvas only, and the export's notes name
+// them. problems( ) is validate( ) of the design plus what only the written
+// class shows - a line longer than ABAP takes.
 
-import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf } from './abap.js';
+import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf, longLines, MAX_LINE } from './abap.js';
 import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr } from './xml.js';
-import { collectEvents, tableTypes, typeName, clone, walk } from './model.js';
+import { collectEvents, tableTypes, typeName, clone, walk, validate, previewModel } from './model.js';
 
 // ------------------------------------------------------------- scanning
 
@@ -189,6 +198,20 @@ function oneLine(abap) {
   return out.trim();
 }
 
+// An ABAP operand that runs over several lines, as the lines it is written
+// back in: without its comments (a `*` comment would leave its first
+// column when the chain writer re-anchors the value), no blanks at a line's
+// end, no empty lines. Undefined for an operand on one line - oneLine( )
+// is all there is to it then
+function ownLines(abap) {
+  const t = abap.trim();
+  const mask = maskSource(t);
+  let bare = '';
+  for (let i = 0; i < t.length; i++) bare += mask[i] === '\x01' ? t[i] : mask[i];
+  const lines = bare.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  return lines.length > 1 ? lines.join('\n') : undefined;
+}
+
 // a literal, or literals joined with && (the way a long text is written),
 // as one string - undefined for anything else
 function concatText(mask, source, from, to) {
@@ -222,6 +245,8 @@ export function readViewChain(source) {
 
   const root = { name: '', ns: '', attrs: [], children: [], parent: null };
   const vars = new Map();
+  // how each variable of the chain is declared: inline, or before the chain
+  const inline = new Map();
   let regionStart = null;
   let regionEnd = null;
   let variable = null;
@@ -276,7 +301,7 @@ export function readViewChain(source) {
       cursor = applied.cursor;
       at = close + 1;
     }
-    if (declared) vars.set(declared, cursor);
+    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, !!m[3]); }
     regionEnd = st.end;
   }
   if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
@@ -284,14 +309,28 @@ export function readViewChain(source) {
   // of it): what comes after is not read, and the export, which writes the
   // view over the statements it read, would leave it calling a variable it
   // no longer declares - refused, not half imported
+  // The export writes the chain as ONE statement, so one variable is all it
+  // declares. stringify( ) renders the whole view whichever element it is
+  // called on, so the statement may as well declare the variable the class
+  // renders from (`page->stringify( )`, page declared by a later statement
+  // of the chain) - `head`, the text in front of its ` = `. Two of them it
+  // cannot declare
+  const rendered = new Set();
   for (let i = stop; i < statements.length; i++) {
     const text = mask.slice(statements[i].start, statements[i].end);
     if (/^\s*ENDMETHOD\b/i.test(text)) break;
-    if (/\bstringify\s*\(/i.test(text)) continue;
-    const used = [...vars.keys()].find((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
+    const uses = [...vars.keys()].filter((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
+    if (/\bstringify\s*\(/i.test(text)) { uses.forEach((v) => rendered.add(v)); continue; }
+    const used = uses[0];
     if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${source.slice(statements[stop].start, statements[stop].end).trim().split('\n')[0].slice(0, 40)}) - the editor reads a chain without branches.` };
   }
-  return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: variable || 'view' };
+  const named = variable || 'view';
+  const others = [...rendered].filter((v) => v !== named);
+  if (others.length > 1 || (others.length && rendered.has(named))) {
+    return { ok: false, why: `The view is rendered from more than one variable (${[...rendered].join(', ')}) - the editor writes the chain as one statement, which declares one.` };
+  }
+  const head = others.length ? (inline.get(others[0]) ? `DATA(${others[0]})` : others[0]) : undefined;
+  return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: named, ...(head ? { head } : {}) };
 }
 
 // the named arguments (n, ns, v, b, t) of one call, or the positional one
@@ -500,7 +539,13 @@ function chainToXml(root, raw, dropped) {
         continue;
       }
       const v = attrValue(a);
-      if (!v || a.name === 'id' || rawPrefixed(a.name) || (a.name.includes(':') && v.event !== undefined)) { kept.push({ name: a.name, key: a.key, abap: oneLine(a.raw) }); continue; }
+      if (!v || a.name === 'id' || rawPrefixed(a.name) || (a.name.includes(':') && v.event !== undefined)) {
+        // `abap` is the operand on one line - what the report shows; one the
+        // author wrote over several lines goes back in those (`lines`)
+        const lines = ownLines(a.raw);
+        kept.push({ name: a.name, key: a.key, abap: oneLine(a.raw), ...(lines ? { lines } : {}) });
+        continue;
+      }
       if (v.event !== undefined) attrs.push(`${a.name}=".onEvent('${v.event}')"`);
       else attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
     }
@@ -839,7 +884,7 @@ export function fromClass(source, base) {
   const report = { ...importReport(), kept, dropped, seeds: seedNotes, skipped: pub.skipped };
   design.abap = {
     source: src,
-    chain: { start: chain.start, end: chain.end, indent: chain.indent, variable: chain.variable },
+    chain: { start: chain.start, end: chain.end, indent: chain.indent, variable: chain.variable, ...(chain.head ? { head: chain.head } : {}) },
     declared: pub.declared,
     insertAt: pub.insertAt,
     raw: rawById,
@@ -922,16 +967,19 @@ export function classSource(design) {
   const { source: orig, chain, declared, insertAt } = design.abap;
   const notes = [];
   // 1. the chain, in the house layout, over the range the old one occupied -
-  // the raw attributes generated as placeholder literals, then swapped for
-  // their ABAP (the `v =` column depends on the names only)
-  const { design: withRaw, swaps } = rawPlaceholders(design);
-  const lines = viewChain(withRaw, chain.indent);
-  for (let i = 0; i < lines.length; i++) {
-    lines[i] = lines[i].replace(/\bv = `__le_raw_(\d+)__`/g, (m, n) => `${swaps[n].key} = ${swaps[n].abap}`);
-  }
+  // the raw attributes with their ABAP as it stands, which the chain writer
+  // puts behind the attribute's name: on one line, as every call of the
+  // chain - and where that line passes 255, in the lines its author wrote it
+  // in, which the writer re-anchors
+  let lines = viewChain(withRawAttributes(design), chain.indent);
+  const tooLong = new Set(lines.flatMap((line, i) => (line.length > MAX_LINE && lines.nodeIds[i] ? [lines.nodeIds[i]] : [])));
+  if (tooLong.size) lines = viewChain(withRawAttributes(design, tooLong), chain.indent);
   // the head of the chain is the author's: the variable they named, declared
-  // inline (DATA(page) =) or before (page = on 7.02, or any release)
-  const head = /^\s*(DATA\(\s*\w+\s*\)|\w+)\s*=(?!=)/i.exec(maskSource(orig.slice(chain.start, chain.end)));
+  // inline (DATA(page) =) or before (page = on 7.02, or any release) - and
+  // where the class renders the view from a variable a later statement of
+  // the chain declared (page->stringify( )), that one: it is the only
+  // variable the one statement written here declares
+  const head = chain.head ? [null, chain.head] : /^\s*(DATA\(\s*\w+\s*\)|\w+)\s*=(?!=)/i.exec(maskSource(orig.slice(chain.start, chain.end)));
   if (head) lines[0] = lines[0].replace(/^(\s*)(?:DATA\(view\)|view)(?= = )/, `$1${head[1]}`);
   else if (chain.variable && chain.variable !== 'view') lines[0] = lines[0].replace(/^(\s*)DATA\(view\)/, `$1DATA(${chain.variable})`);
   const chainText = lines.join('\n');
@@ -969,6 +1017,9 @@ export function classSource(design) {
     }
     out = placed.source;
   }
+  // 4. the sample values: the editor writes no line of model_init
+  const canvasOnly = canvasOnlyValues(design);
+  if (canvasOnly.length) notes.push(`the sample values of ${canvasOnly.join(', ')} show on the canvas only - model_init is the class's own, set them there`);
   // a class renamed in the editor: its CLASS statements follow, or the file
   // name and the class inside it would differ - abapGit refuses that. Last,
   // because insertAt is an offset into the source as it came; a rename
@@ -979,6 +1030,47 @@ export function classSource(design) {
   const nodeIds = new Array(total).fill(null);
   lines.nodeIds.forEach((id, i) => { nodeIds[chainLine + i] = id; });
   return { source: out, nodeIds, notes };
+}
+
+// The attributes whose sample values are not what the opened class seeds:
+// one the editor added and gave a value, one whose value or rows were
+// changed in the Data tab. The export leaves model_init to its author, so
+// the canvas shows a model the class does not build - said, not hidden.
+// What the class seeds is read from its source, once per source
+let seeded = { source: null, model: {} };
+function canvasOnlyValues(design) {
+  const { source } = design.abap;
+  if (seeded.source !== source) {
+    const pub = readPublicSection(source);
+    const attributes = pub ? pub.attributes : [];
+    readSeeds(source, attributes);
+    seeded = { source, model: previewModel({ attributes }) };
+  }
+  const now = previewModel(design);
+  return design.attributes.filter((a) => {
+    const key = a.name.toUpperCase();
+    const was = key in seeded.model ? seeded.model[key] : previewModel({ attributes: [{ ...a, value: '', rows: [] }] })[key];
+    return JSON.stringify(now[key]) !== JSON.stringify(was);
+  }).map((a) => a.name);
+}
+
+// Everything that stands between a design and a class that activates: what
+// validate( ) finds in the design, and what only the written class shows -
+// a line ABAP does not take. A control nested very deep leaves its line no
+// room (the chain writer cuts a text, never a call or a binding), and so
+// does an attribute kept as ABAP that is longer than a line
+export function problems(design) {
+  const issues = validate(design);
+  let written;
+  try { written = classSource(design); } catch (err) {
+    issues.push({ level: 'error', text: `The class cannot be written: ${err.message}` });
+    return issues;
+  }
+  for (const { line, length } of longLines(written.source)) {
+    const node = written.nodeIds[line - 1] || undefined;
+    issues.push({ level: 'error', text: `Line ${line} of the class has ${length} characters, ABAP takes ${MAX_LINE}${node ? ' - its control sits too deep in the view, or holds ABAP longer than a line' : ''}`, node });
+  }
+  return issues;
 }
 
 // `CLASS old DEFINITION` and `CLASS old IMPLEMENTATION` (and a DEFERRED
@@ -1004,23 +1096,23 @@ function renameClass(source, className) {
   return out + source.slice(last);
 }
 
-// The design with each kept raw attribute as an expression the generator
-// writes as a literal `__le_raw_N__` - on the node it was read with, when
-// that node is still there and the editor does not set the attribute itself
-function rawPlaceholders(design) {
+// The design with each kept raw attribute as a value of its own kind (`raw`,
+// which the generator hands the chain writer as ABAP) - on the node it was
+// read with, when that node is still there and the editor does not set the
+// attribute itself. A copy: the design never holds such a value. `inLines`:
+// the nodes whose raw attributes are written in their author's lines
+function withRawAttributes(design, inLines = new Set()) {
   const raw = (design.abap && design.abap.raw) || {};
-  const swaps = [];
-  if (!Object.keys(raw).length) return { design, swaps };
+  if (!Object.keys(raw).length) return design;
   const copy = clone(design);
   walk(copy.root, (n) => {
     for (const a of raw[n.id] || []) {
       if (isSetValue(n.props[a.name]) || (n.events && n.events[a.name])) continue;
-      n.props[a.name] = { m: 'x', v: `__le_raw_${swaps.length}__` };
-      swaps.push(a);
+      n.props[a.name] = { m: 'raw', v: (inLines.has(n.id) && a.lines) || a.abap, key: a.key };
     }
     return true;
   });
-  return { design: copy, swaps };
+  return copy;
 }
 
 export function generateClassSource(design) {

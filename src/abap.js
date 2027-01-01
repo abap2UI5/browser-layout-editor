@@ -15,7 +15,7 @@ import { aggNames, collectEvents, typeName, tableTypes, isDirectAgg } from './mo
 import { usedNamespaces, namespaceUri } from './xml.js';
 import { writeChain, literalPieces } from './vendor/linter/chain-write.mjs';
 
-const MAX_LINE = 255;
+export const MAX_LINE = 255;
 
 // ------------------------------------------------------------- the release
 
@@ -179,11 +179,26 @@ export function fileName(className, ext) {
 
 // ------------------------------------------------------------- the view
 
-function attrExpr(value, release) {
+// the width a text of the view is cut into pieces at, and the narrowest a
+// piece gets where its control sits deep in the tree (viewChain) - what
+// the chain writer's literalPieces( ) still cuts: ten with the delimiters
+const PIECE_WIDTH = 120;
+const MIN_PIECE_WIDTH = 8;
+
+// A text of the view as the operands of one `v =`. On 7.02 a text that is
+// one line break or one tab and nothing else is one constant of
+// cl_abap_char_utilities - a c, which the string parameter does not take:
+// the empty literal in front of it makes the operand a string
+function textPieces(s, width, release) {
+  const pieces = abapStringPieces(s, width, release);
+  return release === '702' && pieces.length === 1 && Object.values(CHAR_CONST).includes(pieces[0]) ? ['``', ...pieces] : pieces;
+}
+
+function attrExpr(value, release, width = PIECE_WIDTH) {
   switch (value.m) {
     case 's': {
       const s = String(value.v ?? '');
-      return { p: /[{}\\]/.test(s) ? 't' : 'v', pieces: abapStringPieces(s, 120, release) };
+      return { p: /[{}\\]/.test(s) ? 't' : 'v', pieces: textPieces(s, width, release) };
     }
     case 'b':
       // a tree: the path with the field its children come from - _bind_path( ),
@@ -195,7 +210,10 @@ function attrExpr(value, release) {
       }
       return { p: 'v', pieces: [`client->_bind( ${value.v} )`] };
     case 'f': return { p: 'v', pieces: [abapString(`{${value.v}}`)] };
-    case 'x': return { p: 'v', pieces: abapStringPieces(value.v, 120, release) };
+    case 'x': return { p: 'v', pieces: textPieces(value.v, width, release) };
+    // ABAP as it stands, from a class that was opened (src/clas.js): the
+    // writer re-anchors a value that runs over several lines
+    case 'raw': return { p: value.key || 'v', raw: value.v };
     default: throw new Error(`unknown value mode ${value.m}`);
   }
 }
@@ -205,9 +223,11 @@ function attrExpr(value, release) {
 // attributes, and a wrapper element for every aggregation that is not the
 // control's default one. `id` is the design node a line of the chain
 // belongs to - an aggregation's lines belong to its control.
-export function viewTree(design) {
+// `widths`: the width the texts of a node are cut at, by node id, where it
+// is not the usual one (viewChain).
+export function viewTree(design, widths = new Map()) {
   const release = releaseOf(design);
-  const attr = ([name, expr]) => ({ name, key: expr.p, pieces: expr.pieces });
+  const attr = ([name, expr]) => (expr.raw !== undefined ? { name, key: expr.p, raw: expr.raw } : { name, key: expr.p, pieces: expr.pieces });
 
   const viewAttrs = usedNamespaces(design).map((ns) => [ns ? `xmlns:${ns}` : 'xmlns', attrExpr({ m: 's', v: namespaceUri(design, ns) }, release)]);
   viewAttrs.push(['displayBlock', attrExpr({ m: 's', v: 'true' }, release)], ['height', attrExpr({ m: 's', v: '100%' }, release)]);
@@ -218,7 +238,7 @@ export function viewTree(design) {
     for (const [name, value] of Object.entries(node.props || {})) {
       if (!value || (value.m === 's' && (value.v === '' || value.v == null))) continue;
       if ((value.m === 'b' || value.m === 'f' || value.m === 'x') && !value.v) continue;
-      attrs.push([name, attrExpr(value, release)]);
+      attrs.push([name, attrExpr(value, release, widths.get(node.id))]);
     }
     for (const [ev, name] of Object.entries(node.events || {})) {
       if (name) attrs.push([ev, { p: 'v', pieces: [`client->_event( ${abapString(name)} )`] }]);
@@ -244,7 +264,48 @@ export function viewTree(design) {
 // one the playground and the VS Code extension write with too.
 export function viewChain(design, indent = 4) {
   // on 7.02 the variable is declared at the top of the method (buildClass)
-  const { lines, owners } = writeChain(viewTree(design), { indent, assignment: releaseOf(design) === '702' ? 'view = ' : 'DATA(view) = ' });
+  const options = { indent, assignment: releaseOf(design) === '702' ? 'view = ' : 'DATA(view) = ' };
+  // A text is cut into pieces of PIECE_WIDTH characters, which fits any line
+  // of a view of usual depth. Where a control sits so deep that a line of
+  // its texts passes 255, the writer - which lays the lines out, and alone
+  // knows their columns - is asked again with narrower pieces for that
+  // control: by what its longest line is over, and by half where that
+  // changed nothing (the text was shorter than a piece). A control whose
+  // longest line is as long in the end as it was holds no text to cut there
+  // (a binding, the call itself): it gets its pieces back, and longLines( )
+  // reports the line.
+  const widths = new Map();
+  const write = () => writeChain(viewTree(design, widths), options);
+  const overOf = ({ lines: all, owners: by }) => {
+    const over = new Map();
+    all.forEach((line, i) => {
+      const id = by[i] && by[i].id;
+      if (id && line.length > MAX_LINE) over.set(id, Math.max(over.get(id) || 0, line.length - MAX_LINE));
+    });
+    return over;
+  };
+  let written = write();
+  const first = new Map();
+  const last = new Map();
+  for (let round = 0; round < 8; round++) {
+    let narrowed = false;
+    for (const [id, by] of overOf(written)) {
+      if (!first.has(id)) first.set(id, by);
+      const now = widths.get(id) ?? PIECE_WIDTH;
+      if (now <= MIN_PIECE_WIDTH) continue;
+      widths.set(id, Math.max(MIN_PIECE_WIDTH, last.get(id) === by ? now >> 1 : now - by));
+      last.set(id, by);
+      narrowed = true;
+    }
+    if (!narrowed) break;
+    written = write();
+  }
+  let undone = false;
+  for (const [id, by] of overOf(written)) {
+    if (by >= first.get(id) && widths.delete(id)) undone = true;
+  }
+  if (undone) written = write();
+  const { lines, owners } = written;
   // which design node each line belongs to, for the code view that links
   // a line to its control - a blank line belongs to none
   lines.nodeIds = lines.map((line, i) => (line === '' ? null : owners[i] ? owners[i].id : 'root'));
@@ -408,6 +469,14 @@ function seedTable702(attr, names) {
 
 export function generateClass(design) {
   return buildClass(design).source;
+}
+
+// The lines of a class source ABAP does not take - more than 255
+// characters: [{ line, length }], the line counted from 1
+export function longLines(source) {
+  const out = [];
+  source.split('\n').forEach((text, i) => { if (text.length > MAX_LINE) out.push({ line: i + 1, length: text.length }); });
+  return out;
 }
 
 // The class source with, per line, the design node it belongs to (null for

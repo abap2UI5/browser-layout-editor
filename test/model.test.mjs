@@ -572,3 +572,68 @@ test('"Build a template" is offered only where it replaces nothing built by hand
   t.props.items.v = 'missing';
   assert.equal(fixOf(), undefined, 'no table to build from');
 });
+
+test('a design from outside is brought into shape, and one with a node that has no type is refused', () => {
+  // a node without a type: nothing can render it, and stored it would be
+  // rendered at every start
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ props: {} }] } } }), /not a designer file/);
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 'Page', aggs: { content: ['Text'] } }] } } }), /not a designer file/);
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 7 }] } } }), /not a designer file/);
+  const d = normalizeDesign({
+    version: 1,
+    root: {
+      aggs: {
+        content: [{
+          type: 'Page',
+          props: { title: 'a bare text', showHeader: true, busy: null, class: { m: '?', v: 'x' }, text: { m: 'b', v: 7 } },
+          events: { press: 'GO', tap: 5 },
+          aggs: { content: { type: 'Text' }, footer: [{ type: 'Text', props: 'none' }] },
+        }],
+      },
+    },
+    namespaces: ['not a record'],
+    abap: { source: 'CLASS x.', chain: { start: 5, end: 1, indent: 4 } },
+  });
+  const p = page(d);
+  assert.deepEqual(p.props, { title: { m: 's', v: 'a bare text' }, showHeader: { m: 's', v: true }, text: { m: 'b', v: '7' } });
+  assert.deepEqual(p.events, { press: 'GO' });
+  assert.deepEqual(Object.keys(p.aggs), ['footer'], 'an aggregation is a list of nodes');
+  assert.deepEqual(p.aggs.footer[0].props, {});
+  assert.equal(d.namespaces, undefined);
+  assert.equal(d.abap, undefined, 'a chain that does not lie in the source: the design is one drawn here');
+  // and the class and the view of what is left can be written
+  assert.match(generateClass(d), /\)->ele\( `Page`/);
+  assert.match(toXml(d), /<Page/);
+});
+
+test('two fields of a table whose paths spell one row type, and an attribute with the name of a row type, are problems', () => {
+  const d = createDesign();
+  const sub = (name, inner) => ({ name, type: 'table', fields: [{ name: inner, type: 'table', fields: [{ name: 'X', type: 'string' }] }] });
+  d.attributes = [{ name: 't_x', type: 'table', fields: [sub('A', 'B_C'), sub('A_B', 'C')], rows: [] }];
+  assert.equal(typeName(d.attributes[0], ['A', 'B_C']), typeName(d.attributes[0], ['A_B', 'C']));
+  assert.deepEqual(errors(d), ['Table t_x: t_x-A-B_C and t_x-A_B-C share the row type ty_s_x_a_b_c - rename one of the fields']);
+  d.attributes = [table('t_rows', ['A'], []), { name: 'ty_s_rows', type: 'string', value: '' }];
+  assert.deepEqual(errors(d), ['Attribute ty_s_rows has the name of the row type of t_rows - rename one']);
+  d.attributes = [table('t_rows', ['A'], []), table('rows', ['A'], [])];
+  assert.deepEqual(errors(d), ['Tables t_rows and rows share the row type ty_s_rows - rename one']);
+});
+
+test('an enumeration bound to an empty sample value is a problem: UI5 fails the view on it', () => {
+  const d = createDesign();
+  d.attributes = [table('t_items', ['TITLE', 'STATE'], [{ TITLE: 'a', STATE: 'Success' }]), { name: 'state', type: 'string', value: 'Active' }];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_items');
+  const item = list.aggs.items[0];
+  item.props.infoState = { m: 'f', v: 'STATE' };
+  item.props.type = { m: 'b', v: 'state' };
+  assert.deepEqual(errors(d), []);
+  // "+ Row" in the Data tab: a row that sets nothing
+  d.attributes[0].rows.push({});
+  d.attributes[0].rows.push({ TITLE: 'c', STATE: '' });
+  assert.deepEqual(errors(d), ['StandardListItem.infoState: 2 rows of t_items leave STATE empty - UI5 fails the view on an empty infoState; it takes None, Error, Warning, Success, Information']);
+  assert.equal(validate(d).find((i) => /infoState/.test(i.text)).node, item.id);
+  d.attributes[0].rows.length = 1;
+  d.attributes[1].value = '';
+  assert.match(errors(d)[0], /^StandardListItem\.type is bound to state, which is empty - UI5 fails the view on an empty type; it takes /);
+});

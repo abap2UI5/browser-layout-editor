@@ -291,3 +291,65 @@ test('a control character is written by neither the class nor the canvas - abap2
     assert.deepEqual(previewModel(d), { S: 'ab' });
   }
 });
+
+test('7.02: a text that is one line break or one tab is a string, not the constant alone', () => {
+  for (const [ch, constant] of [['\n', 'newline'], ['\r\n', 'cr_lf'], ['\t', 'horizontal_tab']]) {
+    const d = createDesign();
+    d.release = '702';
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: ch };
+    insertNode(d, t, d.root.aggs.content[0].id);
+    const src = generateClass(d);
+    // `v` is a string: the constant, a c, alone is not compatible with it
+    assert.ok(!new RegExp(`v = cl_abap_char_utilities=>${constant}\\b`).test(src), src);
+    assert.match(src, new RegExp(`v = \`\`\\n\\s+&& cl_abap_char_utilities=>${constant} \\)`));
+    // the 7.40 class writes the template, as ever
+    delete d.release;
+    assert.match(generateClass(d), /\)->a\( n = `text` v = \|\\[nrt]/);
+  }
+});
+
+test('a text deep in the view is cut to what its line has room for, and read back as the text it was', async () => {
+  const { fromClass, problems } = await import('../src/clas.js');
+  const deep = (depth, text, release) => {
+    const d = createDesign();
+    if (release) d.release = release;
+    let parent = d.root.aggs.content[0];
+    for (let i = 0; i < depth; i++) {
+      const box = createNode('VBox');
+      insertNode(d, box, parent.id);
+      parent = box;
+    }
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: text };
+    insertNode(d, t, parent.id);
+    return d;
+  };
+  const longest = (src) => Math.max(...src.split('\n').map((l) => l.length));
+  // the Text at the bottom: the last one of the view
+  const textOf = (d) => { let last; walk(d.root, (n) => { if (n.type === 'Text') last = n; return true; }); return last.props.text.v; };
+  for (const release of ['', '702']) {
+    for (const [depth, text] of [[26, 'y'.repeat(130)], [30, 'several words of a text, with `quotes` and {braces}, '.repeat(6)], [45, 'y'.repeat(40)], [49, 'a b c d e f g h i j k l m n o p q r s t u v w x y z'], [40, 'line one\nline two\tand a tab in a text that is long enough to pass the line']]) {
+      const d = deep(depth, text, release);
+      const src = generateClass(d);
+      assert.ok(longest(src) <= 255, `${depth} deep, ${text.length} characters: ${longest(src)}`);
+      assert.deepEqual(problems(d).filter((i) => i.level === 'error'), []);
+      assert.equal(textOf(fromClass(src, createDesign())), text, `${depth} deep: the text survives its pieces`);
+    }
+  }
+  // where no cut helps - a piece would be shorter than the chain writer
+  // cuts one, or the call itself no longer fits - the line is a problem
+  // the list names, with the control it is the line of
+  for (const [depth, text] of [[52, 'a b c d e f g h i j k l m n o p q r s t u v w x y z'], [61, 'x']]) {
+    const long = deep(depth, text);
+    assert.ok(longest(generateClass(long)) > 255);
+    assert.match(problems(long).filter((i) => i.level === 'error')[0].text, /^Line \d+ of the class has \d+ characters, ABAP takes 255/);
+  }
+  const d = deep(61, 'x');
+  assert.ok(longest(generateClass(d)) > 255);
+  const found = problems(d).filter((i) => i.level === 'error');
+  assert.ok(found.length > 0);
+  assert.match(found[0].text, /^Line \d+ of the class has \d+ characters, ABAP takes 255 - its control sits too deep in the view/);
+  assert.ok(found[0].node);
+  assert.deepEqual(validate(d).filter((i) => i.level === 'error'), [], 'validate( ) alone does not see it');
+});

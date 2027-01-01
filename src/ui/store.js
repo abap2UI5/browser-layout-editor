@@ -140,6 +140,11 @@ export function loadDesign() {
       return normalizeDesign(JSON.parse(raw));
     }
   } catch { /* start fresh */ }
+  return freshDesign();
+}
+
+// what the editor starts with when the browser holds no design it can use
+export function freshDesign() {
   return withStoredRelease(STARTERS.find((s) => s.id === 'form').make());
 }
 
