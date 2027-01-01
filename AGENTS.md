@@ -101,7 +101,11 @@ The product is the generated class. It must:
   only - the editor's page never reaches into the frame (tests ask inside
   it, `frameLocator( )`), and a drag onto the canvas lands on the editor's
   shield over it, which hands the canvas the point (`src/ui/preview.js`).
-  The canvas has no storage: preview code never touches it.
+  The canvas has no storage: preview code never touches it. The canvas is
+  the document of one design: a design that replaces another
+  (`replaceDesign( )`, or Undo and Redo across one - `state.doc`) gets the
+  frame loaded anew (`sendPreview( )`), so nothing a design's markup
+  started runs on under the next design.
 - An edit on the selection (delete, duplicate, move, wrap, select the
   parent) is written once, in `src/ui/actions.js`, and works on every
   selected control; the keys, the command palette, the canvas toolbar and

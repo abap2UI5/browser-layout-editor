@@ -48,6 +48,10 @@ export const state = {
   collapsed: new Set(),
   inspector: { filter: '', onlySet: false },
   previewReady: false,
+  // which document is open: another number for every design that replaces
+  // one (replaceDesign), the old number again when Undo brings the old
+  // design back - the canvas is loaded anew for another document
+  doc: 0,
   rev: 0, // bumped on every change of the design - a cheap cache key
   prefs: { device: '100%', theme: 'auto', ui5: '', view: 'split' },
 };
@@ -243,7 +247,7 @@ export function changesDesign() {
 }
 
 // an undo step: the design and what was selected in it
-const step = () => ({ json: snapshot(), selected: state.selected });
+const step = () => ({ json: snapshot(), selected: state.selected, doc: state.doc });
 
 // the extra selection keeps only controls that are still there
 function pruneSelection() {
@@ -274,7 +278,7 @@ export function commit(fn, opts = {}) {
     return;
   }
   if (!opts.mergeKey || state.lastMergeKey !== opts.mergeKey) {
-    state.undo.push({ json: before, selected: selectedBefore });
+    state.undo.push({ json: before, selected: selectedBefore, doc: state.doc });
     if (state.undo.length > 200) state.undo.shift();
   }
   state.lastMergeKey = opts.mergeKey || null;
@@ -289,6 +293,7 @@ export function commit(fn, opts = {}) {
 
 function restore(entry) {
   state.design = JSON.parse(entry.json);
+  state.doc = entry.doc;
   state.lastMergeKey = null;
   // the control that was selected when the step was taken
   if (entry.selected) state.selected = entry.selected;
@@ -329,12 +334,15 @@ function rememberRecent(d) {
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8))); } catch { /* quota */ }
 }
 
+let docs = 0;
 export function replaceDesign(d) {
   if (!changesDesign()) return;
   rememberRecent(state.design);
   state.undo.push(step());
   state.redo = [];
   state.design = d;
+  docs += 1;
+  state.doc = docs;
   state.selected = d.root.aggs.content && d.root.aggs.content[0] ? d.root.aggs.content[0].id : 'root';
   state.also = [];
   // typing into the new design is a step of its own, never merged into

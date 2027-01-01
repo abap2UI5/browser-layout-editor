@@ -71,8 +71,10 @@ function setUpDropShield() {
 }
 setUpDropShield();
 
-export function loadPreview() {
+// `anew`: load the canvas even when it is there with this address
+export function loadPreview(anew) {
   state.previewReady = false;
+  renderedDoc = null;
   // another UI5 may have other defaults; what the old one was asked is gone
   defaultsOf.clear();
   asking.clear();
@@ -87,7 +89,7 @@ export function loadPreview() {
   // `ready` on its own once it is.)
   const early = window.dsgEarlyPreview;
   window.dsgEarlyPreview = null;
-  if (early === url && f.contentWindow) {
+  if (!anew && early === url && f.contentWindow) {
     f.contentWindow.postMessage({ target: 'dsg-preview', type: 'hello' }, '*');
     return;
   }
@@ -165,8 +167,20 @@ function emptyContainers() {
   return out;
 }
 
+// The canvas is the document of ONE design. A design's own markup runs in
+// it (core:HTML, a class opened from a link), and what that started would
+// go on running under the design that comes next - a linked design's
+// script under the user's own, brought back from Recent or by Undo, with
+// the editor still taking the canvas's messages as edits. So a design that
+// replaces another gets a canvas loaded anew; `ready` then sends it.
+// `renderedDoc`: the document (state.doc) the canvas has rendered, null
+// while it has rendered none - a canvas nothing ran in is not loaded again
+let renderedDoc = null;
+
 export function sendPreview(now) {
   clearTimeout(previewTimer);
+  if (renderedDoc !== null && renderedDoc !== state.doc) { loadPreview(true); return; }
+  if (state.previewReady) renderedDoc = state.doc;
   const send = () => postPreview({
     type: 'render', xml: toXml(state.design, { preview: true }), model: previewModel(state.design), selected: state.selected, also: state.also, mode: state.mode, label: labelOfSelection(), empty: emptyContainers(),
   });

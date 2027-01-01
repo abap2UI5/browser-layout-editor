@@ -616,3 +616,32 @@ test('a sample row that leaves an enumeration empty is a problem, named before t
   await page.locator('#issuesPanel .issue.error').click();
   await expect(selectedType(page)).toHaveText('StandardListItem');
 });
+
+test('a design that replaces another gets a canvas of its own: nothing the old one started runs on', async ({ designer: page }) => {
+  // what a design's own markup could leave behind in the canvas's window
+  const mark = () => preview(page).locator('body').evaluate(() => { window.leftBehind = true; });
+  const left = () => preview(page).locator('body').evaluate(() => window.leftBehind === true);
+  await mark();
+  // an edit keeps the canvas: it is the same design
+  await page.evaluate(() => window.designer.commit((d) => { d.root.aggs.content[0].props.title = { m: 's', v: 'Edited' }; }));
+  await expect(preview(page).getByText('Edited')).toBeVisible();
+  expect(await left()).toBe(true);
+  // and so do Undo and Redo of an edit
+  await page.evaluate(() => window.designer.undo());
+  await expect(preview(page).getByText('Edited')).toBeHidden();
+  await page.evaluate(() => window.designer.redo());
+  await expect(preview(page).getByText('Edited')).toBeVisible();
+  expect(await left()).toBe(true);
+  // another design: the canvas is loaded anew
+  await page.locator('#btnFile').click();
+  await page.locator('#btnNew').click();
+  await page.locator('#dlg .starter', { hasText: 'Table with search' }).click();
+  await expect(preview(page).getByText('Notebook')).toBeVisible({ timeout: 60_000 });
+  expect(await left()).toBe(false);
+  // and Undo, which brings the first design back, does not bring it into
+  // the canvas the second one ran in
+  await mark();
+  await page.evaluate(() => window.designer.undo());
+  await expect(preview(page).getByText('Edited')).toBeVisible({ timeout: 60_000 });
+  expect(await left()).toBe(false);
+});
