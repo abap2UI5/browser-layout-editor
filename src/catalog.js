@@ -14,7 +14,8 @@
 // What an aggregation takes: with `allow` only the types it lists - needed
 // wherever UI5 types the aggregation (a Button, a Column); without it every
 // control except those of the category Parts, and of these the ones it
-// names under `parts`.
+// names under `parts`. `refuse` names those an open one cannot hold all the
+// same: UI5 throws while it renders them there, and the view stays blank.
 
 export const NAMESPACES = {
   '': 'sap.m',
@@ -37,6 +38,7 @@ const FLEX_ALIGN = ['Start', 'Center', 'End', 'Stretch', 'Baseline', 'Inherit'];
 const FLEX_JUSTIFY = ['Start', 'Center', 'End', 'SpaceBetween', 'SpaceAround', 'Inherit'];
 const TEXT_ALIGN = ['Begin', 'Center', 'End', 'Left', 'Right', 'Initial'];
 const TITLE_LEVEL = ['Auto', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
+const COLOR_SET = Array.from({ length: 11 }, (_, i) => `ColorSet${i + 1}`);
 const MESSAGE_TYPE = ['Information', 'Success', 'Warning', 'Error', 'None'];
 
 // property shorthands
@@ -88,6 +90,7 @@ export const CONTROLS = {
   Panel: {
     category: 'Layout',
     props: { headerText: str, expandable: bool, expanded: bool, width: size, height: size, visible: bool },
+    events: ['expand'],
     aggs: { headerToolbar: { single: true, allow: ['Toolbar', 'OverflowToolbar'] }, content: {} },
     defaultAgg: 'content',
     init: { props: { headerText: 'Panel' } },
@@ -97,7 +100,7 @@ export const CONTROLS = {
     props: {
       title: altStr, editable: bool,
       layout: en(['ResponsiveGridLayout', 'ColumnLayout', 'GridLayout', 'ResponsiveLayout']),
-      labelSpanL: int, labelSpanM: int, columnsL: int, columnsM: int, width: size,
+      labelSpanL: int, labelSpanM: int, columnsL: int, columnsM: int, width: size, visible: bool,
     },
     aggs: { content: { parts: ['core:Title'] } },
     defaultAgg: 'content',
@@ -108,7 +111,7 @@ export const CONTROLS = {
   },
   IconTabBar: {
     category: 'Layout',
-    props: { selectedKey: str, expandable: bool, expanded: bool, stretchContentHeight: bool },
+    props: { selectedKey: str, expandable: bool, expanded: bool, stretchContentHeight: bool, visible: bool },
     events: ['select'],
     aggs: { items: { allow: ['IconTabFilter', 'IconTabSeparator'] } },
     dropAgg: 'items',
@@ -177,7 +180,7 @@ export const CONTROLS = {
     category: 'Layout',
     props: { height: size, width: size, loop: bool, showPageIndicator: bool, pageIndicatorPlacement: en(['Top', 'Bottom']), visible: bool },
     events: ['pageChanged'],
-    aggs: { pages: {} },
+    aggs: { pages: { refuse: ['ObjectMarker'] } },
     defaultAgg: 'pages',
     init: { aggs: { pages: [{ type: 'Text', props: { text: 'Page 1' } }, { type: 'Text', props: { text: 'Page 2' } }] } },
   },
@@ -199,7 +202,8 @@ export const CONTROLS = {
   'l:BlockLayoutRow': { category: 'Parts', props: { scrollable: bool }, aggs: { content: { allow: ['l:BlockLayoutCell'] } }, defaultAgg: 'content' },
   'l:BlockLayoutCell': {
     category: 'Parts',
-    props: { title: str, titleAlignment: en(['Begin', 'Center', 'End', 'Left', 'Right']), titleLevel: en(TITLE_LEVEL), width: int, backgroundColorSet: { ...en(['ColorSet1', 'ColorSet2', 'ColorSet3', 'ColorSet4']), loose: true } },
+    // UI5 takes the color set only together with a shade
+    props: { title: str, titleAlignment: en(['Begin', 'Center', 'End', 'Left', 'Right']), titleLevel: en(TITLE_LEVEL), width: int, backgroundColorSet: en(COLOR_SET), backgroundColorShade: en(['ShadeA', 'ShadeB', 'ShadeC', 'ShadeD', 'ShadeE', 'ShadeF']) },
     aggs: { content: {} },
     defaultAgg: 'content',
     init: { props: { title: 'Cell' }, aggs: { content: [{ type: 'Text', props: { text: 'Content' } }] } },
@@ -266,7 +270,7 @@ export const CONTROLS = {
   'f:DynamicPageTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true, refuse: ['FormattedText'] }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -291,7 +295,7 @@ export const CONTROLS = {
   'uxap:ObjectPageDynamicHeaderTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true, refuse: ['FormattedText'] }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -314,13 +318,15 @@ export const CONTROLS = {
   Title: { category: 'Display', props: { text: str, level: en(TITLE_LEVEL), titleStyle: en(TITLE_LEVEL), wrapping: bool, textAlign: en(TEXT_ALIGN), width: size, visible: bool }, init: { props: { text: 'Title' } } },
   Text: { category: 'Display', props: { text: str, wrapping: bool, maxLines: int, textAlign: en(TEXT_ALIGN), width: size, visible: bool }, init: { props: { text: 'Text' } } },
   Label: { category: 'Display', props: { text: str, required: bool, design: en(['Standard', 'Bold']), width: size, visible: bool }, init: { props: { text: 'Label' } } },
-  ObjectStatus: { category: 'Display', props: { title: str, text: str, state: { ...en(VALUE_STATE), loose: true }, icon: icon, visible: bool }, init: { props: { text: 'Status', state: 'Success' } } },
+  ObjectStatus: { category: 'Display', props: { title: str, text: str, state: { ...en(VALUE_STATE), loose: true }, icon: icon, active: bool, visible: bool }, events: ['press'], init: { props: { text: 'Status', state: 'Success' } } },
   ObjectNumber: { category: 'Display', props: { number: str, unit: str, state: en(VALUE_STATE), emphasized: bool, visible: bool }, init: { props: { number: '100', unit: 'EUR' } } },
   ObjectIdentifier: { category: 'Display', props: { title: str, text: str, titleActive: bool, visible: bool }, events: ['titlePress'], init: { props: { title: 'Object', text: 'Description' } } },
-  MessageStrip: { category: 'Display', props: { text: str, type: en(MESSAGE_TYPE), showIcon: bool, showCloseButton: bool, visible: bool }, init: { props: { text: 'Information', showIcon: 'true' } } },
+  MessageStrip: { category: 'Display', props: { text: str, type: en(MESSAGE_TYPE), showIcon: bool, showCloseButton: bool, visible: bool }, events: ['close'], init: { props: { text: 'Information', showIcon: 'true' } } },
   ProgressIndicator: { category: 'Display', props: { percentValue: float, displayValue: str, showValue: bool, state: en(VALUE_STATE), width: size, visible: bool }, init: { props: { percentValue: '40', displayValue: '40%' } } },
-  Image: { category: 'Display', props: { src: uri, alt: str, width: size, height: size, visible: bool }, events: ['press'] },
-  'core:Icon': { category: 'Display', props: { src: icon, size: size, color: { type: 'string', hint: 'a CSS color or Default, Positive, Negative, Critical', sample: 'Positive' }, visible: bool }, events: ['press'], init: { props: { src: 'sap-icon://home', size: '2rem' } } },
+  // UI5 writes the alt text of a picture only when it is not decorative,
+  // which is its default
+  Image: { category: 'Display', props: { src: uri, alt: str, decorative: bool, width: size, height: size, visible: bool }, events: ['press'], init: { props: { alt: 'Picture', decorative: 'false' } } },
+  'core:Icon': { category: 'Display', props: { src: icon, size: size, color: { type: 'string', hint: 'a CSS color or Default, Positive, Negative, Critical', sample: 'Positive' }, tooltip: altStr, visible: bool }, events: ['press'], init: { props: { src: 'sap-icon://home', size: '2rem' } } },
   Link: { category: 'Display', props: { text: str, href: uri, target: str, enabled: bool, visible: bool }, events: ['press'], init: { props: { text: 'Link' } } },
   ObjectHeader: {
     category: 'Display',
@@ -391,12 +397,12 @@ export const CONTROLS = {
   PullToRefresh: { category: 'Display', props: { description: str, showIcon: bool, customIcon: icon, visible: bool }, events: ['refresh'] },
 
   // ---------------------------------------------------------------- input
-  Button: { category: 'Input', props: { text: str, icon: icon, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press'], init: { props: { text: 'Button' } } },
-  ToggleButton: { input: 'pressed', category: 'Input', props: { text: str, icon: icon, pressed: bool, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press'], init: { props: { text: 'Toggle' } } },
-  SplitButton: { category: 'Input', props: { text: str, icon: icon, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press', 'arrowPress'], init: { props: { text: 'Split' } } },
+  Button: { category: 'Input', props: { text: str, icon: icon, tooltip: altStr, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press'], init: { props: { text: 'Button' } } },
+  ToggleButton: { input: 'pressed', category: 'Input', props: { text: str, icon: icon, pressed: bool, tooltip: altStr, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press'], init: { props: { text: 'Toggle' } } },
+  SplitButton: { category: 'Input', props: { text: str, icon: icon, tooltip: altStr, type: en(BUTTON_TYPE), enabled: bool, width: size, visible: bool }, events: ['press', 'arrowPress'], init: { props: { text: 'Split' } } },
   MenuButton: {
     category: 'Input',
-    props: { text: str, icon: icon, type: en(BUTTON_TYPE), buttonMode: en(['Regular', 'Split']), useDefaultActionOnly: bool, enabled: bool, width: size, visible: bool },
+    props: { text: str, icon: icon, tooltip: altStr, type: en(BUTTON_TYPE), buttonMode: en(['Regular', 'Split']), useDefaultActionOnly: bool, enabled: bool, width: size, visible: bool },
     events: ['defaultAction'],
     aggs: { menu: { single: true, allow: ['Menu'] } },
     defaultAgg: 'menu',
@@ -409,16 +415,16 @@ export const CONTROLS = {
   ToolbarSeparator: { category: 'Layout', props: { visible: bool } },
   Input: { input: 'value',
     category: 'Input',
-    props: { value: str, placeholder: str, type: en(['Text', 'Email', 'Number', 'Password', 'Tel', 'Url']), enabled: bool, editable: bool, required: bool, maxLength: int, showValueHelp: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
+    props: { value: str, placeholder: str, type: en(['Text', 'Email', 'Number', 'Password', 'Tel', 'Url']), enabled: bool, editable: bool, required: bool, maxLength: int, showValueHelp: bool, description: str, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['change', 'submit', 'liveChange', 'valueHelpRequest'],
   },
-  TextArea: { input: 'value', category: 'Input', props: { value: str, placeholder: str, rows: int, growing: bool, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change', 'liveChange'] },
+  TextArea: { input: 'value', category: 'Input', props: { value: str, placeholder: str, rows: int, growing: bool, maxLength: int, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change', 'liveChange'] },
   SearchField: { input: 'value', category: 'Input', props: { value: str, placeholder: str, width: size, enabled: bool, visible: bool }, events: ['search', 'liveChange'] },
-  CheckBox: { input: 'selected', category: 'Input', props: { text: str, selected: bool, enabled: bool, editable: bool, visible: bool }, events: ['select'], init: { props: { text: 'Check' } } },
+  CheckBox: { input: 'selected', category: 'Input', props: { text: str, selected: bool, enabled: bool, editable: bool, valueState: en(VALUE_STATE), visible: bool }, events: ['select'], init: { props: { text: 'Check' } } },
   Switch: { input: 'state', category: 'Input', props: { state: bool, customTextOn: str, customTextOff: str, type: en(['Default', 'AcceptReject']), enabled: bool, visible: bool }, events: ['change'] },
   Select: { input: 'selectedKey',
     category: 'Input',
-    props: { selectedKey: str, forceSelection: bool, enabled: bool, editable: bool, width: size, visible: bool },
+    props: { selectedKey: str, forceSelection: bool, enabled: bool, editable: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['change'],
     aggs: { items: { allow: ['core:Item'], bindable: true } },
     defaultAgg: 'items',
@@ -426,7 +432,7 @@ export const CONTROLS = {
   },
   ComboBox: { input: 'selectedKey',
     category: 'Input',
-    props: { selectedKey: str, value: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool },
+    props: { selectedKey: str, value: str, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['change', 'selectionChange'],
     aggs: { items: { allow: ['core:Item'], bindable: true } },
     defaultAgg: 'items',
@@ -435,7 +441,7 @@ export const CONTROLS = {
   'core:Item': { category: 'Parts', props: { key: str, text: str, enabled: bool }, init: { props: { key: 'KEY', text: 'Item' } } },
   MultiComboBox: { input: 'selectedKeys',
     category: 'Input',
-    props: { selectedKeys: { type: 'string', loose: true, hint: 'A,B - the keys, comma-separated', sample: 'A,B' }, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool },
+    props: { selectedKeys: { type: 'string', loose: true, hint: 'A,B - the keys, comma-separated', sample: 'A,B' }, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['selectionChange', 'selectionFinish'],
     aggs: { items: { allow: ['core:Item'], bindable: true } },
     defaultAgg: 'items',
@@ -443,32 +449,35 @@ export const CONTROLS = {
   },
   MultiInput: { input: 'value',
     category: 'Input',
-    props: { value: str, placeholder: str, enabled: bool, editable: bool, showValueHelp: bool, width: size, visible: bool },
+    props: { value: str, placeholder: str, enabled: bool, editable: bool, showValueHelp: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['tokenUpdate', 'valueHelpRequest', 'change', 'submit'],
     aggs: { tokens: { allow: ['Token'], bindable: true } },
     dropAgg: 'tokens',
     init: { aggs: { tokens: [{ type: 'Token', props: { key: 'A', text: 'Token A' } }] } },
   },
   Token: { category: 'Parts', props: { key: str, text: str, editable: bool, selected: bool }, events: ['press', 'delete'], init: { props: { text: 'Token' } } },
-  DatePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd' } } },
-  DateTimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd HH:mm:ss' } } },
-  DateRangeSelection: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, delimiter: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd' } } },
-  MaskInput: { input: 'value', category: 'Input', props: { value: str, mask: str, placeholderSymbol: { type: 'string', hint: 'one character', sample: '_' }, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { mask: '999-999', placeholderSymbol: '_' } } },
+  DatePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd' } } },
+  DateTimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd HH:mm:ss' } } },
+  // no valueFormat: UI5 inherits it from the DatePicker and ignores it with a
+  // warning - the value reads as displayFormat says, without one in the
+  // user's locale, which the backend cannot parse
+  DateRangeSelection: { input: 'value', category: 'Input', props: { value: str, displayFormat: str, delimiter: str, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'], init: { props: { displayFormat: 'yyyy-MM-dd' } } },
+  MaskInput: { input: 'value', category: 'Input', props: { value: str, mask: str, placeholderSymbol: { type: 'string', hint: 'one character', sample: '_' }, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'], init: { props: { mask: '999-999', placeholderSymbol: '_' } } },
   FeedInput: { input: 'value', category: 'Input', props: { value: str, placeholder: str, icon: icon, showIcon: bool, enabled: bool, visible: bool }, events: ['post'] },
-  TimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'HH:mm:ss' } } },
-  StepInput: { input: 'value', category: 'Input', props: { value: float, min: float, max: float, step: float, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'] },
+  TimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'HH:mm:ss' } } },
+  StepInput: { input: 'value', category: 'Input', props: { value: float, min: float, max: float, step: float, displayValuePrecision: int, enabled: bool, editable: bool, required: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool }, events: ['change'] },
   Slider: { input: 'value', category: 'Input', props: { value: float, min: float, max: float, step: float, enableTickmarks: bool, enabled: bool, width: size, visible: bool }, events: ['change', 'liveChange'] },
   RangeSlider: { input: 'value', category: 'Input', props: { value: float, value2: float, min: float, max: float, step: float, enableTickmarks: bool, showAdvancedTooltip: bool, enabled: bool, width: size, visible: bool }, events: ['change', 'liveChange'], init: { props: { value: '20', value2: '60' } } },
   RatingIndicator: { input: 'value', category: 'Input', props: { value: float, maxValue: int, editable: bool, enabled: bool, visible: bool }, events: ['change'] },
   RadioButtonGroup: { input: 'selectedIndex',
     category: 'Input',
-    props: { columns: int, selectedIndex: int, enabled: bool, editable: bool, visible: bool },
+    props: { columns: int, selectedIndex: int, enabled: bool, editable: bool, valueState: en(VALUE_STATE), visible: bool },
     events: ['select'],
     aggs: { buttons: { allow: ['RadioButton'] } },
     defaultAgg: 'buttons',
     init: { aggs: { buttons: [{ type: 'RadioButton', props: { text: 'Option 1' } }, { type: 'RadioButton', props: { text: 'Option 2' } }] } },
   },
-  RadioButton: { category: 'Parts', props: { text: str, selected: bool, enabled: bool }, events: ['select'], init: { props: { text: 'Option' } } },
+  RadioButton: { category: 'Parts', props: { text: str, selected: bool, enabled: bool, visible: bool }, events: ['select'], init: { props: { text: 'Option' } } },
   SegmentedButton: { input: 'selectedKey',
     category: 'Input',
     props: { selectedKey: str, width: size, enabled: bool, visible: bool },
@@ -477,7 +486,7 @@ export const CONTROLS = {
     dropAgg: 'items',
     init: { aggs: { items: [{ type: 'SegmentedButtonItem', props: { text: 'One', key: 'ONE' } }, { type: 'SegmentedButtonItem', props: { text: 'Two', key: 'TWO' } }] } },
   },
-  SegmentedButtonItem: { category: 'Parts', props: { text: str, key: str, icon: icon, enabled: bool }, init: { props: { text: 'Item' } } },
+  SegmentedButtonItem: { category: 'Parts', props: { text: str, key: str, icon: icon, tooltip: altStr, enabled: bool, visible: bool }, init: { props: { text: 'Item' } } },
   SelectList: { input: 'selectedKey',
     category: 'Input',
     props: { selectedKey: str, enabled: bool, width: size, visible: bool },
@@ -498,7 +507,7 @@ export const CONTROLS = {
   PagingButton: { category: 'Input', props: { count: int, position: int, nextButtonTooltip: str, previousButtonTooltip: str, visible: bool }, events: ['positionChange'], init: { props: { count: '5' } } },
   'unified:FileUploader': { input: 'value',
     category: 'Input',
-    props: { value: str, name: str, buttonText: str, buttonOnly: bool, multiple: bool, placeholder: str, uploadUrl: uri, icon: icon, enabled: bool, width: size, visible: bool },
+    props: { value: str, name: str, buttonText: str, buttonOnly: bool, multiple: bool, placeholder: str, uploadUrl: uri, icon: icon, enabled: bool, valueState: en(VALUE_STATE), valueStateText: str, width: size, visible: bool },
     events: ['change', 'uploadComplete'],
     init: { props: { placeholder: 'Choose a file' } },
   },
@@ -507,7 +516,7 @@ export const CONTROLS = {
   // ---------------------------------------------------------------- lists
   List: {
     category: 'Lists',
-    props: { headerText: str, mode: en(LIST_MODE), noDataText: str, growing: bool, growingThreshold: int, inset: bool, width: size, visible: bool },
+    props: { headerText: str, mode: en(LIST_MODE), noDataText: str, growing: bool, growingThreshold: int, growingScrollToLoad: bool, inset: bool, width: size, visible: bool },
     events: ['itemPress', 'selectionChange', 'delete'],
     aggs: { headerToolbar: { single: true, allow: ['Toolbar', 'OverflowToolbar'] }, infoToolbar: { single: true, allow: ['Toolbar'] }, items: { allow: ['StandardListItem', 'ObjectListItem', 'DisplayListItem', 'InputListItem', 'FeedListItem', 'NotificationListItem', 'ActionListItem', 'GroupHeaderListItem', 'CustomListItem'], bindable: true } },
     defaultAgg: 'items',
@@ -516,22 +525,22 @@ export const CONTROLS = {
       aggs: { items: [{ type: 'StandardListItem', props: { title: 'Item 1' } }, { type: 'StandardListItem', props: { title: 'Item 2' } }] },
     },
   },
-  StandardListItem: { category: 'Parts', props: { title: str, description: str, icon: icon, info: str, infoState: en(VALUE_STATE), type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], init: { props: { title: 'Item' } } },
-  CustomListItem: { category: 'Parts', props: { type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], aggs: { content: {} }, defaultAgg: 'content' },
+  StandardListItem: { category: 'Parts', props: { title: str, description: str, icon: icon, info: str, infoState: en(VALUE_STATE), type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], init: { props: { title: 'Item' } } },
+  CustomListItem: { category: 'Parts', props: { type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], aggs: { content: {} }, defaultAgg: 'content' },
   ObjectListItem: {
     category: 'Parts',
-    props: { title: str, number: str, numberUnit: str, intro: str, icon: icon, numberState: en(VALUE_STATE), type: en(LIST_TYPE), selected: bool },
+    props: { title: str, number: str, numberUnit: str, intro: str, icon: icon, numberState: en(VALUE_STATE), type: en(LIST_TYPE), selected: bool, visible: bool },
     events: ['press', 'detailPress'],
     aggs: { attributes: { allow: ['ObjectAttribute'] }, firstStatus: { single: true, allow: ['ObjectStatus'] }, secondStatus: { single: true, allow: ['ObjectStatus'] } },
     defaultAgg: 'attributes',
     init: { props: { title: 'Item', number: '10', numberUnit: 'pcs' } },
   },
-  DisplayListItem: { category: 'Parts', props: { label: str, value: str, type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], init: { props: { label: 'Label', value: 'Value' } } },
-  InputListItem: { category: 'Parts', props: { label: str, type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], aggs: { content: {} }, defaultAgg: 'content', init: { props: { label: 'Label' }, aggs: { content: [{ type: 'Input' }] } } },
-  FeedListItem: { category: 'Parts', props: { text: str, sender: str, icon: icon, timestamp: str, info: str, showIcon: bool, senderActive: bool, iconActive: bool, type: en(LIST_TYPE) }, events: ['press', 'senderPress', 'iconPress'], init: { props: { text: 'A feed entry', sender: 'Someone', timestamp: 'Today' } } },
-  NotificationListItem: { category: 'Parts', props: { title: str, description: str, datetime: str, priority: en(['None', 'Low', 'Medium', 'High']), authorName: str, authorPicture: uri, unread: bool, showCloseButton: bool, truncate: bool }, events: ['press', 'close'], aggs: { buttons: { allow: ['Button'] } }, dropAgg: 'buttons', init: { props: { title: 'Notification', description: 'Something happened', datetime: 'Just now' } } },
-  ActionListItem: { category: 'Parts', props: { text: str, type: en(LIST_TYPE) }, events: ['press'], init: { props: { text: 'Action' } } },
-  GroupHeaderListItem: { category: 'Parts', props: { title: str, count: str }, init: { props: { title: 'Group' } } },
+  DisplayListItem: { category: 'Parts', props: { label: str, value: str, type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], init: { props: { label: 'Label', value: 'Value' } } },
+  InputListItem: { category: 'Parts', props: { label: str, type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], aggs: { content: { refuse: ['ObjectMarker', 'Tokenizer'] } }, defaultAgg: 'content', init: { props: { label: 'Label' }, aggs: { content: [{ type: 'Input' }] } } },
+  FeedListItem: { category: 'Parts', props: { text: str, sender: str, icon: icon, timestamp: str, info: str, showIcon: bool, senderActive: bool, iconActive: bool, type: en(LIST_TYPE), visible: bool }, events: ['press', 'senderPress', 'iconPress'], init: { props: { text: 'A feed entry', sender: 'Someone', timestamp: 'Today' } } },
+  NotificationListItem: { category: 'Parts', props: { title: str, description: str, datetime: str, priority: en(['None', 'Low', 'Medium', 'High']), authorName: str, authorPicture: uri, unread: bool, showCloseButton: bool, truncate: bool, visible: bool }, events: ['press', 'close'], aggs: { buttons: { allow: ['Button'] } }, dropAgg: 'buttons', init: { props: { title: 'Notification', description: 'Something happened', datetime: 'Just now' } } },
+  ActionListItem: { category: 'Parts', props: { text: str, type: en(LIST_TYPE), visible: bool }, events: ['press'], init: { props: { text: 'Action' } } },
+  GroupHeaderListItem: { category: 'Parts', props: { title: str, count: str, visible: bool }, init: { props: { title: 'Group' } } },
   // the tree repeats the rows of a table attribute; its children come from
   // a table field of the row (bindListToTable sets both) - static items
   // are not possible, UI5 fails on them
@@ -546,7 +555,7 @@ export const CONTROLS = {
   StandardTreeItem: { category: 'Parts', props: { title: str, icon: icon, type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], init: { props: { title: 'Node' } } },
   Table: {
     category: 'Lists',
-    props: { headerText: str, mode: en(LIST_MODE), noDataText: str, growing: bool, growingThreshold: int, alternateRowColors: bool, inset: bool, width: size, visible: bool },
+    props: { headerText: str, mode: en(LIST_MODE), noDataText: str, growing: bool, growingThreshold: int, growingScrollToLoad: bool, alternateRowColors: bool, sticky: { type: 'string', loose: true, hint: 'ColumnHeaders,HeaderToolbar,InfoToolbar - comma-separated, no spaces', sample: 'ColumnHeaders' }, inset: bool, width: size, visible: bool },
     events: ['itemPress', 'selectionChange', 'delete'],
     aggs: { headerToolbar: { single: true, allow: ['Toolbar', 'OverflowToolbar'] }, infoToolbar: { single: true, allow: ['Toolbar'] }, columns: { allow: ['Column'] }, items: { allow: ['ColumnListItem'], bindable: true } },
     defaultAgg: 'items',
@@ -567,7 +576,7 @@ export const CONTROLS = {
     aggs: { header: { single: true } },
     defaultAgg: 'header',
   },
-  ColumnListItem: { category: 'Parts', props: { type: en(LIST_TYPE), selected: bool }, events: ['press', 'detailPress'], aggs: { cells: {} }, defaultAgg: 'cells' },
+  ColumnListItem: { category: 'Parts', props: { type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], aggs: { cells: {} }, defaultAgg: 'cells' },
   // the grid table: its rows come from a table attribute, the template of
   // every cell sits in its column
   'table:Table': {
@@ -660,6 +669,7 @@ export function accepts(parentType, agg, childType) {
   const a = c.aggs && c.aggs[agg];
   if (!a) return false;
   if (a.allow) return a.allow.includes(childType);
+  if (a.refuse?.includes(childType)) return false;
   // an open aggregation takes any control except the parts that only make
   // sense inside their own parent - `parts` names those at home in it
   return getControl(childType)?.category !== 'Parts' || !!a.parts?.includes(childType);

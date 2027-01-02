@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CONTROLS, CATEGORIES, accepts } from '../src/catalog.js';
+import { STARTERS } from '../src/starters.js';
+import { walk } from '../src/model.js';
 
 const ui5 = JSON.parse(readFileSync(new URL('./ui5-1.71.json', import.meta.url), 'utf8'));
 const TYPE_OF = { string: ['string'], boolean: ['boolean'], int: ['int'], float: ['float', 'int'], cssSize: ['sap.ui.core.CSSSize'], icon: ['sap.ui.core.URI', 'string'], uri: ['sap.ui.core.URI'] };
@@ -62,10 +64,65 @@ test('an open aggregation is one UI5 takes any control in', () => {
   }
 });
 
+test('every entry field of the palette can show what a check says about it', () => {
+  for (const [key, c] of Object.entries(CONTROLS)) {
+    if (c.category !== 'Input') continue;
+    for (const p of ['required', 'valueState', 'valueStateText']) assert.ok(!ui5.controls[key].props[p] || c.props[p], `${key}.${p}`);
+  }
+});
+
+// decorative is UI5's default, and leaves the alt text out: a new picture,
+// without a source yet, took no room and had nothing to click
+test('a new picture shows its alt text', () => {
+  assert.deepEqual(CONTROLS.Image.init.props, { alt: 'Picture', decorative: 'false' });
+});
+
+// BlockLayoutCellRenderer applies the set only with a shade, and warns
+test('the color set of a block layout cell comes with its shade', () => {
+  const { props } = CONTROLS['l:BlockLayoutCell'];
+  for (const p of ['backgroundColorSet', 'backgroundColorShade']) assert.deepEqual(props[p].values, ui5.controls['l:BlockLayoutCell'].props[p].values);
+});
+
+// UI5 documents it as not supported there: it is ignored, with a warning
+test('a date range gets its format from displayFormat, the one UI5 reads', () => {
+  const c = CONTROLS.DateRangeSelection;
+  assert.ok(!c.props.valueFormat);
+  assert.deepEqual(c.init.props, { displayFormat: 'yyyy-MM-dd' });
+});
+
 test('a form title goes into a form, and nowhere a control is asked for', () => {
   // sap.ui.core.Title is an element, not a control: a VBox with one fails
   const homes = Object.entries(CONTROLS).flatMap(([key, c]) => Object.keys(c.aggs || {}).filter((a) => accepts(key, a, 'core:Title')).map((a) => `${key}.${a}`));
   assert.deepEqual(homes, ['form:SimpleForm.content']);
   assert.ok(accepts('uxap:ObjectPageLayout', 'headerContent', 'ObjectAttribute'));
   assert.ok(!accepts('f:DynamicPageTitle', 'navigationActions', 'VBox'));
+});
+
+// each seen to throw in the renderer of 1.71.80 or 1.144.0: the whole view
+// stays blank, without an error the canvas could show
+test('a control UI5 cannot render in an open aggregation is not taken there', () => {
+  for (const [parent, agg, child] of [
+    ['f:DynamicPageTitle', 'heading', 'FormattedText'], ['uxap:ObjectPageDynamicHeaderTitle', 'heading', 'FormattedText'],
+    ['Carousel', 'pages', 'ObjectMarker'], ['InputListItem', 'content', 'ObjectMarker'], ['InputListItem', 'content', 'Tokenizer'],
+  ]) {
+    assert.ok(!accepts(parent, agg, child), `${parent}.${agg} takes a ${child}`);
+    assert.ok(accepts(parent, agg, 'Text'));
+  }
+  assert.ok(accepts('f:DynamicPageTitle', 'content', 'FormattedText'));
+});
+
+// UI5 names a field by the label in front of it in a form only; a search
+// field names itself, a cell goes by its column
+test('every field of a starter has a name, and every list its own title', () => {
+  for (const s of STARTERS) {
+    walk(s.make().root, (n, parent, agg) => {
+      if (CONTROLS[n.type]?.input && CONTROLS[n.type].category === 'Input' && n.type !== 'SearchField' && agg !== 'cells') {
+        assert.equal(parent.type, 'form:SimpleForm', `${s.id}: a ${n.type} outside a form has no name`);
+        assert.equal(parent.aggs.content[parent.aggs.content.indexOf(n) - 1]?.type, 'Label', `${s.id}: a ${n.type} without a label`);
+      }
+      const sample = CONTROLS[n.type]?.init?.props?.headerText;
+      if (sample) assert.notEqual(n.props.headerText?.v, sample, `${s.id}: a ${n.type} with the palette's sample title`);
+      return true;
+    });
+  }
 });
