@@ -134,6 +134,19 @@ test('a control dragged to where nothing takes it says so', async () => {
   assert.equal(status.textContent, 'It cannot go there');
 });
 
+test('a selection dragged with a control and one inside it goes where the outer one fits', async () => {
+  const { handleDrop } = await import('../src/ui/edit.js');
+  const bar = createNode('OverflowToolbar');
+  const panel = createNode('Panel', { aggs: { headerToolbar: [bar] } });
+  const inner = panel.aggs.headerToolbar[0];
+  const tbl = createNode('Table');
+  const page = pageWith(panel, tbl);
+  // the toolbar was clicked first - the table would take it, never the panel
+  handleDrop(`dsg:move:${inner.id},${panel.id}`, tbl.id, null, 'inside');
+  assert.deepEqual(page.aggs.content.map((n) => n.type), ['Table', 'Panel']);
+  assert.equal(panel.aggs.headerToolbar[0], inner);
+});
+
 test('a new table attribute does not share its row type with one that is there', async () => {
   const { newTableAttribute } = await import('../src/ui/edit.js');
   pageWith();

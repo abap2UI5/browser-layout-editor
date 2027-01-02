@@ -156,7 +156,8 @@ export function handleDrop(data, onId, place, zone) {
     // several selected controls dragged together
     const ids = what.split(',');
     commit((d) => {
-      const first = findNode(d.root, ids[0]);
+      // the place is that of a control that moves, not of one inside it
+      const first = findNode(d.root, ids.find((id) => !ids.some((o) => o !== id && isAncestor(d.root, o, id))));
       if (!first) return undefined;
       const t = place || dropTarget(d, onId, first.node.type);
       const r = t && moveNodes(d, ids, t.parentId, t.agg, t.index);
