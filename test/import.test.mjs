@@ -82,6 +82,14 @@ test('a character reference to no character fails as an XML error', () => {
   assert.equal(parseXml('<a b="&#x10FFFF;"/>').attrs.b, '\u{10FFFF}');
 });
 
+test('an attribute over several lines reads as XML reads it: a line break is a space, its character reference a line break', () => {
+  const d = fromXml(VIEW(`<Page><Text text="Lorem ipsum\n\tdolor\r\nsit"/><Text text="a&#10;b&#9;c"/><List items="{\n  path: '/T_ROWS',\n  sorter: { path: 'TITLE' }\n}"/></Page>`), base());
+  const [text, lines, list] = first(d).aggs.content;
+  assert.equal(text.props.text.v, 'Lorem ipsum  dolor sit');
+  assert.equal(lines.props.text.v, 'a\nb\tc');
+  assert.equal(list.props.items.v, "{   path: '/T_ROWS',   sorter: { path: 'TITLE' } }");
+});
+
 test('B12: a child without a wrapper lands where a drop would', () => {
   const d = fromXml(VIEW(`<Page><IconTabBar><IconTabFilter text="A"/></IconTabBar><Bar><Title text="t"/></Bar></Page>`), base());
   const [tabs, bar] = first(d).aggs.content;

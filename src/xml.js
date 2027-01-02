@@ -167,7 +167,9 @@ export function parseXml(src) {
       const a = attrRe.exec(src);
       if (!a) throw new Error(`XML: malformed tag <${el.name}> at ${lt}`);
       j = attrRe.lastIndex;
-      if (a[1]) { el.attrs[a[1]] = decode(a[3] !== undefined ? a[3] : a[4]); continue; }
+      // a line break or a tab written into the value is a space (XML's
+      // attribute-value normalization); as a character reference it stays
+      if (a[1]) { el.attrs[a[1]] = decode((a[3] !== undefined ? a[3] : a[4]).replace(/\r\n|[\n\r\t]/g, ' ')); continue; }
       stack[stack.length - 1].children.push(el);
       if (a[5] !== '/') stack.push(el);
       break;
