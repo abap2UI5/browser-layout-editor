@@ -304,6 +304,25 @@ test('a control character is written by neither the class nor the canvas - abap2
   }
 });
 
+test('half a surrogate pair and U+FFFE are written by neither the class nor the model - a file cannot hold the one, XML not the other', async () => {
+  const { previewModel } = await import('../src/model.js');
+  for (const release of ['', '702']) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 's', type: 'string', value: 'a\uD83Db\u{1F600}\uFFFE' }];
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: 'c\uDE00\nd\u{1F600}' };
+    insertNode(d, t, d.root.aggs.content[0].id);
+    const src = generateClass(d);
+    // what the file holds is what was generated
+    assert.equal(new TextDecoder().decode(new TextEncoder().encode(src)), src);
+    assert.ok(!src.includes('\uFFFE'));
+    assert.ok(src.includes('ab\u{1F600}'));
+    assert.deepEqual(previewModel(d), { S: 'ab\u{1F600}' });
+    assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)));
+  }
+});
+
 test('7.02: a text that is one line break or one tab is a string, not the constant alone', () => {
   for (const [ch, constant] of [['\n', 'newline'], ['\r\n', 'cr_lf'], ['\t', 'horizontal_tab']]) {
     const d = createDesign();
