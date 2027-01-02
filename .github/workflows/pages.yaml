@@ -1,7 +1,8 @@
 # Publishes the designer to GitHub Pages once the tests of a push to main
 # have passed: what is published is what the four checks ran on. A red run
 # publishes nothing - the site stays on the last green commit - and running
-# its failed jobs again to green publishes it. Needs Pages switched on once:
+# its failed jobs again to green publishes it, unless main has moved on: the
+# newer commit has a run of its own. Needs Pages switched on once:
 # Settings -> Pages -> Source: GitHub Actions.
 name: pages
 
@@ -18,19 +19,24 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   deploy:
     # a green run of a push to main - `branches` alone also matches the run
-    # of a pull request whose branch, in a fork, is called main
+    # of a pull request whose branch, in a fork, is called main. And only for
+    # what is main's newest commit still (github.sha is that, in a
+    # workflow_run): of two merges close together the older one's tests may
+    # end last, and would put the older site over the newer
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha)
+    # on the job, not the workflow: a run that deploys nothing (red tests, a
+    # pull request) would cancel a deployment under way before it is skipped
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

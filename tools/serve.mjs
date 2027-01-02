@@ -36,8 +36,10 @@ export function startServer(port = 0) {
       let base = ROOT;
       let rel = decodeURIComponent(url.pathname);
       const m = /^\/ui5\/([\w.-]+)\/resources(\/.*)$/.exec(rel);
-      if (m && trees[m[1]]) {
-        base = trees[m[1]];
+      // the name as localTrees( ) keeps it, in lower case
+      const tree = m && trees[m[1].toLowerCase()];
+      if (tree) {
+        base = tree;
         rel = m[2];
       }
       let file = normalize(join(base, rel));

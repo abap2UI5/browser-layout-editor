@@ -9,7 +9,7 @@
 // A tree is the src/ of each package copied into one folder: sap.ui.core,
 // sap.m, sap.ui.layout, sap.ui.unified, sap.f, sap.uxap, sap.ui.table and the theme libraries the canvas
 // offers. Nothing is downloaded twice: a tree that is there is kept.
-import { cp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -28,8 +28,12 @@ for (const version of process.argv.slice(2)) {
   await writeFile(join(work, 'package.json'), '{"name":"ui5-tree","private":true}\n');
   console.log(`${version}: installing ${libs.length} packages…`);
   execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--no-package-lock', ...libs.map((l) => `@openui5/${l}@${version}`)], { cwd: work, stdio: 'inherit' });
-  await mkdir(tree, { recursive: true });
-  for (const l of libs) await cp(join(work, 'node_modules', '@openui5', l, 'src'), tree, { recursive: true });
+  // put together aside and moved into place whole: a run broken off half way
+  // leaves no tree the next one takes for there
+  const parts = join(work, 'tree');
+  for (const l of libs) await cp(join(work, 'node_modules', '@openui5', l, 'src'), parts, { recursive: true });
+  await rm(tree, { recursive: true, force: true });
+  await rename(parts, tree);
   await rm(work, { recursive: true, force: true });
   console.log(`${version}: ${tree}`);
 }
