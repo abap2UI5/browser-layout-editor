@@ -21,7 +21,7 @@ const stored = new Map();
 globalThis.localStorage ??= { getItem: (k) => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => { stored.set(k, String(v)); }, removeItem: (k) => { stored.delete(k); } };
 
 const { state, select } = await import('../src/ui/store.js');
-const { walk, findNode } = await import('../src/model.js');
+const { walk, findNode, createDesign, createNode } = await import('../src/model.js');
 const { STARTERS } = await import('../src/starters.js');
 const actions = await import('../src/ui/actions.js');
 const { TRY_HINT, tryMode, editsSelection, deleteSelection, duplicateSelection, moveSelection, wrapSelection } = actions;
@@ -99,6 +99,50 @@ test('in Try the clipboard cuts and pastes nothing, and copies as ever', async (
   copySelection(false);
   assert.match(state.clipboard, new RegExp(buttons[0]));
   assert.equal(snapshot(), before);
+});
+
+// one page with the controls given, each selected by its id
+const pageWith = (...nodes) => {
+  fresh();
+  state.design = createDesign();
+  state.design.root.aggs.content[0].aggs.content = nodes;
+  state.rev += 1;
+  select('root');
+  return state.design.root.aggs.content[0];
+};
+
+test('pasted properties leave out a value the other control does not take', async () => {
+  const { pasteProperties, copyProperties } = await import('../src/ui/edit.js');
+  const button = createNode('Button', { props: { text: 'Save', type: 'Emphasized', enabled: 'false' } });
+  const input = createNode('Input', { props: { type: 'Number' } });
+  pageWith(button, input);
+  select(button.id);
+  copyProperties();
+  select(input.id);
+  pasteProperties();
+  assert.deepEqual(input.props, { type: { m: 's', v: 'Number' }, enabled: { m: 's', v: 'false' } });
+});
+
+test('a control dragged to where nothing takes it says so', async () => {
+  const { handleDrop } = await import('../src/ui/edit.js');
+  const tbl = createNode('Table');
+  const page = pageWith(tbl);
+  const before = snapshot();
+  handleDrop(`dsg:move:${tbl.aggs.columns[0].id}`, page.id, null, 'inside');
+  assert.equal(snapshot(), before);
+  assert.equal(status.textContent, 'It cannot go there');
+});
+
+test('a new attribute takes the value of its property, and a name whatever the control is called', async () => {
+  const { newAttributeFor } = await import('../src/ui/edit.js');
+  const box = createNode('CheckBox');
+  // as a file may hold it: a flag, not a text
+  box.props.selected = { m: 's', v: true };
+  const own = { ...createNode('Text'), type: 'my:_Inner' };
+  pageWith(box, own);
+  assert.equal(newAttributeFor(state.design, own.id, 'text', { type: 'string' }), 'inner_text');
+  assert.equal(newAttributeFor(state.design, box.id, 'selected', { type: 'boolean' }), 'check_box_selected');
+  assert.equal(state.design.attributes[1].value, true);
 });
 
 // Try changes no design at all (changesDesign( ) in src/ui/store.js): the

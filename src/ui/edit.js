@@ -2,7 +2,7 @@
 // at the selection or at a drop, moving by drop, and the clipboard.
 import {
   createNode, clone, walk, findNode, newId, aggAccepts, insertNode, dropTarget, removeNode, moveNode, bindableAggs, bindListToTable,
-  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode,
+  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode, checkStatic,
 } from '../model.js';
 import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
@@ -168,8 +168,7 @@ export function handleDrop(data, onId, place, zone) {
       const hit = findNode(d.root, what);
       if (!hit) return undefined;
       const t = place || dropTarget(d, onId, hit.node.type);
-      if (!t) return undefined;
-      const r = moveNode(d, what, t.parentId, t.agg, t.index);
+      const r = t && moveNode(d, what, t.parentId, t.agg, t.index);
       if (!r) toast('It cannot go there');
       return r || undefined;
     });
@@ -182,13 +181,14 @@ export function handleDrop(data, onId, place, zone) {
 // to it; returns the name
 export function newAttributeFor(d, nodeId, p, def) {
   const n = findNode(d.root, nodeId).node;
-  const base = `${splitType(n.type).name}_${p}`.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 26);
+  // (an imported control may be named _Inner: no number makes that a name)
+  const base = `${splitType(n.type).name}_${p}`.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 26) || 'attr';
   let name = base;
   let i = 1;
   while (d.attributes.some((a) => a.name === name) || checkAttributeName(name)) name = `${base}${++i}`;
   const cur = n.props[p];
   const type = attrTypeFor(def);
-  d.attributes.push({ name, type, value: cur && cur.m === 's' ? (type === 'bool' ? cur.v === 'true' : cur.v) : type === 'bool' ? false : '' });
+  d.attributes.push({ name, type, value: cur && cur.m === 's' ? (type === 'bool' ? String(cur.v) === 'true' : cur.v) : type === 'bool' ? false : '' });
   n.props[p] = { m: 'b', v: name };
   return name;
 }
@@ -313,7 +313,8 @@ export function copyProperties() {
   toast(`${Object.keys(props).length} propert${Object.keys(props).length === 1 ? 'y' : 'ies'} of ${displayType(hit.node.type)} copied`);
 }
 
-// onto every selected control, each property that control has
+// onto every selected control, each property that control has - and whose
+// value it takes: a Button's type is none of an Input's
 export function pasteProperties() {
   if (!editsSelection()) return;
   const clip = state.propClipboard;
@@ -327,6 +328,7 @@ export function pasteProperties() {
       const skip = bindableAggs(n);
       for (const [p, v] of Object.entries(clip.props)) {
         if (skip.includes(p) || (c && c.props && !c.props[p] && n.type !== clip.type)) continue;
+        if (n.type !== clip.type && v.m === 's' && checkStatic(c && c.props && c.props[p], v.v)) continue;
         n.props[p] = clone(v);
         set += 1;
       }
