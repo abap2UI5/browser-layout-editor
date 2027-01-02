@@ -236,6 +236,15 @@ test('a link the clipboard refuses is shown selected, not the code', async ({ de
   expect(await page.evaluate(() => String(getSelection()))).not.toContain('CLASS');
 });
 
+test('the class the clipboard refuses is selected as the export writes it, no blank at the end of an empty line', async ({ designer: page }) => {
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); });
+  await page.locator('#btnExport').click();
+  await page.locator('#btnCopy').click();
+  await expect(page.locator('#toast')).toContainText('Ctrl+C');
+  const [picked, source] = await page.evaluate(() => [String(getSelection()), window.designer.generateClassSource(window.designer.state.design)]);
+  expect(picked.replace(/\n$/, '')).toBe(source.replace(/\n$/, ''));
+});
+
 test('a shared link carries the design, Recent brings the replaced one back', async ({ designer: page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_SHARED'; }));
@@ -464,6 +473,21 @@ test('a saved design opens again - its JSON is not read as an ABAP class', async
   await (await chooser).setFiles({ name: 'zcl_reopened.design.json', mimeType: 'application/json', buffer: Buffer.from(json) });
   await expect(page.locator('#className')).toHaveValue('ZCL_REOPENED');
   await expect(page.locator('#code')).toContainText('CLASS zcl_reopened DEFINITION PUBLIC.');
+});
+
+test('a class in the code page of the PC keeps its umlauts', async ({ designer: page }) => {
+  const source = await page.evaluate(() => window.designer.generateClassSource(window.designer.state.design));
+  const text = source.replace('  METHOD ', '  " Größe für Müller\n  METHOD ');
+  for (const buffer of [Buffer.from(text, 'latin1'), Buffer.from(text), Buffer.from(`\ufeff${text}`, 'utf16le')]) {
+    await page.locator('#fileInput').evaluate((el) => { el.value = ''; });
+    await page.locator('#btnFile').click();
+    await page.locator('#btnOpen').click();
+    await page.locator('#fileInput').setInputFiles({ name: 'zcl_my_form.clas.abap', mimeType: 'text/plain', buffer });
+    await expect(page.locator('#dlgTitle')).toContainText('Opened');
+    await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+    expect(await page.evaluate(() => window.designer.generateClassSource(window.designer.state.design))).toContain('" Größe für Müller\n');
+    await page.evaluate(() => window.designer.undo());
+  }
 });
 
 test('a view that does not parse leaves the import dialog open with its text', async ({ designer: page }) => {
