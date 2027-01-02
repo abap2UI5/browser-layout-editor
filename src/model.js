@@ -574,58 +574,73 @@ export function parseSampleRows(text, fields, header) {
 
 // ------------------------------------------------------------- data binding
 
-// The table attribute an aggregation's rows come from, for the node whose
-// properties may then use `f` (field) values: the nearest bound aggregation
-// above it
-export function rowContext(design, id) {
-  let hit = findNode(design.root, id);
-  while (hit && hit.parent) {
-    // the aggregation itself, or the one its templates are for (a grid
-    // table's columns hold the templates of its rows)
-    const pc = getControl(hit.parent.type);
-    const def = pc && pc.aggs && pc.aggs[hit.agg];
-    const boundAgg = def && def.templateFor ? def.templateFor : hit.agg;
-    const binding = hit.parent.props && hit.parent.props[boundAgg];
-    if (binding && binding.m === 'b') {
-      const attr = design.attributes.find((a) => a.name === binding.v);
-      if (attr && attr.type === 'table') return attr;
-    }
-    // rows of a table field of the row above (a list inside a list)
-    if (binding && binding.m === 'f') {
-      const outer = rowContext(design, hit.parent.id);
-      const field = outer && outer.fields.find((f) => f.name === binding.v);
-      if (field && field.type === 'table') return field;
-    }
-    hit = findNode(design.root, hit.parent.id);
+// The path an aggregation's rows come from in a binding written by hand -
+// {/NAME}, {path:'/NAME', sorter:{ ... }}: its own `path`, not the one of a
+// sorter or a filter inside it. Null for anything else
+function bindingPath(text) {
+  const t = String(text).trim();
+  const plain = /^\{\s*(\/?\w+)\s*\}$/.exec(t);
+  if (plain) return plain[1];
+  if (!/^\{.*\}$/s.test(t)) return null;
+  let own = t.slice(1, -1);
+  while (/\{[^{}]*\}/.test(own)) own = own.replace(/\{[^{}]*\}/g, '');
+  const m = /\bpath\s*:\s*(['"])(\/?\w+)\1/.exec(own);
+  return m ? m[2] : null;
+}
+
+// The list whose rows repeat the node of `hit` - of the aggregation it is
+// in: { table, field, arr }, `field` where the rows are those of a table
+// field of the row above; null when nothing repeats it. `inner`: the
+// aggregation of the node the question came up from
+function listAround(design, hit, inner) {
+  // the aggregation itself, or the one its templates are for (a grid
+  // table's columns hold the templates of its rows - in `template` alone:
+  // the column itself, its label or its width, is there once)
+  const pc = getControl(hit.parent.type);
+  const def = pc && pc.aggs && pc.aggs[hit.agg];
+  const boundAgg = def && def.templateFor && inner === 'template' ? def.templateFor : hit.agg;
+  const binding = hit.parent.props && hit.parent.props[boundAgg];
+  if (!binding) return null;
+  const path = binding.m === 'x' ? bindingPath(binding.v) : null;
+  const attr = design.attributes.find((a) => (binding.m === 'b' ? a.name === binding.v : path === `/${a.name.toUpperCase()}`));
+  if (attr && attr.type === 'table') return { table: attr, arr: binding.arr };
+  // rows of a table field of the row above (a list inside a list)
+  const fieldName = binding.m === 'f' ? binding.v : path;
+  if (fieldName && !fieldName.startsWith('/')) {
+    const outer = rowContext(design, hit.parent.id);
+    const field = outer && outer.fields.find((f) => f.name === fieldName);
+    if (field && field.type === 'table') return { table: field, field: fieldName, arr: binding.arr };
   }
   return null;
 }
 
-// The sample rows a node is repeated for - the rows of what rowContext( )
-// names: of the table attribute, of a table field in every row above it,
-// and for a tree of every level of its children
+// The table attribute an aggregation's rows come from, for the node whose
+// properties may then use `f` (field) values: the nearest bound aggregation
+// above it
+export function rowContext(design, id) {
+  let inner = null;
+  for (let hit = findNode(design.root, id); hit && hit.parent; hit = findNode(design.root, hit.parent.id)) {
+    const list = listAround(design, hit, inner);
+    if (list) return list.table;
+    inner = hit.agg;
+  }
+  return null;
+}
+
+// The rows of the model a node is repeated for - the rows of what
+// rowContext( ) names: of the table attribute, of a table field in every
+// row above it, and for a tree of every level of its children. A field a
+// child does not have is undefined there, as it is for UI5
 export function contextRows(design, id) {
-  let hit = findNode(design.root, id);
-  while (hit && hit.parent) {
-    const pc = getControl(hit.parent.type);
-    const def = pc && pc.aggs && pc.aggs[hit.agg];
-    const boundAgg = def && def.templateFor ? def.templateFor : hit.agg;
-    const binding = hit.parent.props && hit.parent.props[boundAgg];
-    let rows = null;
-    if (binding && binding.m === 'b') {
-      const attr = design.attributes.find((a) => a.name === binding.v);
-      if (attr && attr.type === 'table') rows = attr.rows || [];
+  let inner = null;
+  for (let hit = findNode(design.root, id); hit && hit.parent; hit = findNode(design.root, hit.parent.id)) {
+    const list = listAround(design, hit, inner);
+    if (list) {
+      const rows = list.field ? contextRows(design, hit.parent.id).flatMap((r) => r[list.field] || []) : jsRows(list.table.fields, list.table.rows);
+      const below = (some) => some.flatMap((r) => [r, ...below(Array.isArray(r[list.arr]) ? r[list.arr] : [])]);
+      return list.arr ? below(rows) : rows;
     }
-    if (binding && binding.m === 'f') {
-      const outer = rowContext(design, hit.parent.id);
-      const field = outer && outer.fields.find((f) => f.name === binding.v);
-      if (field && field.type === 'table') rows = contextRows(design, hit.parent.id).flatMap((r) => (Array.isArray(r[binding.v]) ? r[binding.v] : []));
-    }
-    if (rows) {
-      const below = (list) => list.flatMap((r) => [r, ...below(Array.isArray(r[binding.arr]) ? r[binding.arr] : [])]);
-      return binding.arr ? below(rows) : rows;
-    }
-    hit = findNode(design.root, hit.parent.id);
+    inner = hit.agg;
   }
   return [];
 }
@@ -926,9 +941,9 @@ export function validate(design) {
       if (v.m === 's') {
         const pd = nodeDef && nodeDef.props && nodeDef.props[p];
         const w = checkStatic(pd, v.v);
-        // a number or an enum value UI5 cannot parse fails the view; a size
-        // or a flag it logs and replaces by the default
-        if (w) issues.push({ level: ['int', 'float', 'enum'].includes(pd.type) ? 'error' : 'warning', text: `${n.type}.${p}: ${w}`, node: n.id, prop: p, fix: { kind: 'resetProp', node: n.id, prop: p, label: 'Reset to default' } });
+        // what UI5 cannot parse fails the view; a flag it takes for false,
+        // and of a number it reads the start (3.0, 3px)
+        if (w) issues.push({ level: pd.type === 'boolean' || (['int', 'float'].includes(pd.type) && !Number.isNaN(parseFloat(v.v))) ? 'warning' : 'error', text: `${n.type}.${p}: ${w}`, node: n.id, prop: p, fix: { kind: 'resetProp', node: n.id, prop: p, label: 'Reset to default' } });
       }
       if (v.m === 'b' && !names.has(v.v)) {
         const isAgg = bindableAggs(n).includes(p);
@@ -943,11 +958,12 @@ export function validate(design) {
         const isAgg = bindableAggs(n).includes(p);
         if (isAgg && attr.type !== 'table') issues.push({ level: 'error', text: `${n.type}.${p} repeats the rows of ${v.v}, which is not a table`, node: n.id });
         if (!isAgg && attr.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table ${v.v} - a property takes a single value`, node: n.id });
-        const nc = getControl(n.type);
-        const def = nc && nc.props && nc.props[p];
-        if (def && !isAgg && !attributeFits(def, attr.type)) issues.push({ level: 'warning', text: `${n.type}.${p} is ${def.type}, ${v.v} is ${attr.type}`, node: n.id });
-        if (def && def.type === 'enum' && !isAgg && attr.type === 'string' && isEmpty(attr.value)) {
-          issues.push({ level: 'error', text: `${n.type}.${p} is bound to ${v.v}, which is empty - UI5 fails the view on an empty ${p}${oneOf(def)}`, node: n.id, prop: p });
+        const def = nodeDef && nodeDef.props && nodeDef.props[p];
+        if (def && !isAgg && attr.type !== 'table') {
+          const value = jsValue(attr.type, attr.value);
+          const e = checkBound(n.type, p, def, attr.type, [value]);
+          const said = { type: `${v.v} is ${attr.type}`, empty: `is bound to ${v.v}, which is empty`, value: `is bound to ${v.v}` };
+          if (e) issues.push({ level: e.level, text: boundText(n.type, p, def, e, said), node: n.id, prop: p });
         }
       }
       if (v.m === 'f') {
@@ -960,10 +976,14 @@ export function validate(design) {
         else if (!isAgg && field.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table field ${v.v} - a property takes a single value`, node: n.id });
         else {
           const pd = nodeDef && nodeDef.props && nodeDef.props[p];
-          const empty = pd && pd.type === 'enum' && !isAgg ? contextRows(design, n.id).filter((r) => isEmpty(r[v.v])).length : 0;
-          if (empty) {
-            issues.push({ level: 'error', text: `${n.type}.${p}: ${empty} row${empty === 1 ? '' : 's'} of ${ctx.name} leave${empty === 1 ? 's' : ''} ${v.v} empty - UI5 fails the view on an empty ${p}${oneOf(pd)}`, node: n.id, prop: p });
-          }
+          const found = pd && !isAgg ? checkBound(n.type, p, pd, field.type, contextRows(design, n.id).map((r) => r[v.v])) : null;
+          // a flag in a text shows as true or false: what binding a list
+          // to a table with one makes, and no problem of the view
+          const e = found && !(field.type === 'bool' && found.level === 'warning') ? found : null;
+          const rows = e && `${e.count} row${e.count === 1 ? '' : 's'} of ${ctx.name}`;
+          const s = e && e.count === 1 ? 's' : '';
+          const said = { type: `field ${v.v} is ${field.type}`, empty: `${rows} leave${s} ${v.v} empty`, value: `${rows} set${s} ${v.v}` };
+          if (e) issues.push({ level: e.level, text: boundText(n.type, p, pd, e, said), node: n.id, prop: p });
         }
       }
     }
@@ -974,16 +994,19 @@ export function validate(design) {
     for (const a of bindableAggs(n)) {
       const b = n.props[a];
       const def = getControl(n.type).aggs[a];
-      if (b && (b.m === 'b' || b.m === 'f') && !def.noTemplate && (n.aggs[a] || []).length !== 1) {
+      if (b && b.v && (b.m !== 's') && !def.noTemplate && (n.aggs[a] || []).length !== 1) {
         const many = (n.aggs[a] || []).length > 1;
         // a template built from the fields replaces columns built by hand,
         // and needs a table to build from: offered only where neither stands
         // in its way
-        const fromTable = b.m === 'f' || (attrByName.get(b.v) && attrByName.get(b.v).type === 'table');
+        const ctx = b.m === 'f' ? rowContext(design, n.id) : null;
+        const source = b.m === 'b' ? attrByName.get(b.v) : ctx && ctx.fields.find((f) => f.name === b.v);
+        const fromTable = source && source.type === 'table';
         const ownColumns = n.type === 'Table' && (n.aggs.columns || []).length > 0;
         const fix = many ? { kind: 'template', node: n.id, agg: a, label: 'Keep the first as template' }
           : fromTable && !ownColumns ? { kind: 'template', node: n.id, agg: a, label: 'Build a template' } : undefined;
-        issues.push({ level: 'warning', text: `${n.type}: a bound ${a} aggregation needs exactly one template item`, node: n.id, fix });
+        // none fails the view; of several UI5 takes one
+        issues.push({ level: many ? 'warning' : 'error', text: `${n.type}: a bound ${a} aggregation needs exactly one template item`, node: n.id, fix });
       }
       if (n.type === 'Tree' && !(b && (b.m === 'b' || b.m === 'f' || b.m === 'x'))) {
         issues.push({ level: 'error', text: 'Tree: its items have to be bound to a table - UI5 fails on static tree items', node: n.id, fix: { kind: 'nodesTable', node: n.id, agg: a, label: 'Create nodes table' } });
@@ -1007,7 +1030,6 @@ export function validate(design) {
   return issues;
 }
 
-const isEmpty = (v) => v === '' || v == null;
 const oneOf = (def) => (def.values && def.values.length ? `; it takes ${def.values.join(', ')}` : '');
 
 // the range of ABAP's type i
@@ -1052,8 +1074,42 @@ export function checkStatic(def, v) {
   if (def.type === 'float' && !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return `"${t}" is not a number`;
   if (def.type === 'boolean' && t !== 'true' && t !== 'false') return `"${t}" is not true or false`;
   if (def.type === 'cssSize' && !CSS_SIZE.test(t)) return `"${t}" is not a CSS size - e.g. 10rem, 50%, 200px or auto`;
-  if (def.type === 'enum' && def.values && !def.values.includes(t)) return `"${t}" is not one of ${def.values.join(', ')}`;
+  if (def.pattern && !def.pattern.test(t)) return `"${t}" is not of the form UI5 takes - e.g. ${def.sample}`;
+  if (def.type === 'enum' && def.values && !def.values.includes(t) && !(def.also && def.also.test(t))) return `"${t}" is not one of ${def.values.join(', ')}`;
   return null;
+}
+
+// UI5 checks what a binding brings strictly, and a value the property does
+// not take fails the view - a text for a flag, a number for a size. These
+// take a text for a number all the same, in setters of their own
+const READS_TEXT = ['ProgressIndicator.percentValue', 'StepInput.value', 'StepInput.min', 'StepInput.max', 'RangeSlider.value'];
+
+// Does property `p` of a `type` take the `values` the model has for it,
+// those of an attribute or a field of `attrType`? Null when it does, else
+// { level, kind: type|empty|value, count, text }: the type does not fit, or
+// `count` of the values are empty or wrong (`text`: the first of them)
+function checkBound(type, p, def, attrType, values) {
+  const text = ['string', 'date', 'time'].includes(attrType);
+  const number = attrType === 'int' || attrType === 'decimal';
+  if (def.type === 'boolean' && attrType !== 'bool') return { level: 'error', kind: 'type' };
+  if (def.type === 'int' && !number) return { level: 'error', kind: 'type' };
+  if (def.type === 'float' && !number) return { level: READS_TEXT.includes(`${type}.${p}`) ? 'warning' : 'error', kind: 'type' };
+  if (def.list || (!text && (def.pattern || ['enum', 'cssSize', 'uri', 'icon'].includes(def.type)))) return { level: 'error', kind: 'type' };
+  const set = values.filter((v) => v !== undefined);
+  if (def.type === 'int' && attrType === 'decimal') return { level: set.every(Number.isInteger) ? 'warning' : 'error', kind: 'type' };
+  const empty = def.type === 'enum' || (def.pattern && !def.pattern.test('')) ? set.filter((v) => v === '').length : 0;
+  if (empty) return { level: 'error', kind: 'empty', count: empty };
+  const wrong = text ? set.map((v) => checkStatic(def, v)).filter(Boolean) : [];
+  if (wrong.length) return { level: 'error', kind: 'value', count: wrong.length, text: wrong[0] };
+  return attributeFits(def, attrType) ? null : { level: 'warning', kind: 'type' };
+}
+
+// what checkBound( ) found, in words: `said` names the attribute or the rows
+function boundText(type, p, def, e, said) {
+  if (e.kind === 'type') return `${type}.${p} is ${def.type}, ${said.type}${e.level === 'error' ? ' - UI5 fails the view on it' : ''}`;
+  const sep = said[e.kind].startsWith('is ') ? ' ' : ': ';
+  if (e.kind === 'empty') return `${type}.${p}${sep}${said.empty} - UI5 fails the view on an empty ${p}${oneOf(def)}`;
+  return `${type}.${p}${sep}${said.value}: ${e.text} - UI5 fails the view on it`;
 }
 
 // Does an attribute of `attrType` fit a property of `def`? A boolean takes

@@ -58,7 +58,7 @@ test('B4: a binding has to fit - rows take a table, a property a scalar, a boole
   assert.ok(errors(d).some((t) => t.includes('takes a single value')));
   input.props.value = { m: 'b', v: 'name' };
   input.props.enabled = { m: 'b', v: 'name' };
-  assert.ok(validate(d).some((i) => i.level === 'warning' && i.text.includes('enabled is boolean')));
+  assert.ok(errors(d).includes('Input.enabled is boolean, name is string - UI5 fails the view on it'));
   assert.equal(attributeFits({ type: 'boolean' }, 'bool'), true);
   assert.equal(attributeFits({ type: 'boolean' }, 'string'), false);
   assert.equal(attributeFits({ type: 'float' }, 'decimal'), true);
@@ -131,6 +131,30 @@ test('the row context of a template is the table its list repeats', () => {
   assert.deepEqual(errors(d), []);
   unbindList(d, tbl.id, 'items');
   assert.ok(errors(d).some((t) => t.includes('outside a bound list')));
+});
+
+test('a list bound by hand - with a sorter - repeats its rows too; the column of a grid table does not', () => {
+  const d = createDesign();
+  d.attributes = [table('t_i', ['T'], [{ T: 'a' }])];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_i');
+  const item = list.aggs.items[0];
+  for (const v of ["{path:'/T_I', sorter:{path:'T'}}", "{ sorter: { path: 'X' }, path: '/T_I' }", '{/T_I}']) {
+    list.props.items = { m: 'x', v };
+    assert.equal(rowContext(d, item.id).name, 't_i', v);
+    assert.deepEqual(errors(d), []);
+  }
+  list.aggs.items = [];
+  assert.match(errors(d)[0], /needs exactly one template/);
+  const grid = createNode('table:Table');
+  d.root.aggs.content = [grid];
+  bindListToTable(d, grid.id, 'rows', 't_i');
+  const col = grid.aggs.columns[0];
+  assert.equal(rowContext(d, col.aggs.template[0].id).name, 't_i');
+  assert.equal(rowContext(d, col.id), null);
+  col.props.label = { m: 'f', v: 'T' };
+  assert.match(errors(d)[0], /table:Column.label uses field T outside a bound list/);
 });
 
 test('attributes: usage, rename and the preview model', () => {
@@ -221,7 +245,7 @@ test('a design of an older version is migrated, a newer one refused', () => {
   assert.throws(() => normalizeDesign(d), /no migration/);
 });
 
-test('a static value UI5 cannot take is said: a number or an enum fails the view, a size is logged', () => {
+test('a static value UI5 cannot take is said: a size or an enum fails the view, of a number it reads the start', () => {
   const d = createDesign();
   const form = createNode('form:SimpleForm');
   form.props.columnsM = { m: 's', v: 'abc' };
@@ -229,10 +253,21 @@ test('a static value UI5 cannot take is said: a number or an enum fails the view
   insertNode(d, form, page(d).id);
   const issues = validate(d);
   assert.ok(issues.some((i) => i.level === 'error' && /columnsM: "abc" is not a whole number/.test(i.text)));
-  assert.ok(issues.some((i) => i.level === 'warning' && /width: "1.5" is not a CSS size/.test(i.text)));
+  assert.ok(issues.some((i) => i.level === 'error' && /width: "1.5" is not a CSS size/.test(i.text)));
+  form.props.columnsM.v = '3.0';
+  assert.equal(validate(d).find((i) => /columnsM/.test(i.text)).level, 'warning');
   form.props.columnsM.v = '2';
   form.props.width.v = 'calc(100% - 2rem)';
   assert.ok(!validate(d).some((i) => /columnsM|width/.test(i.text)));
+  // texts with a form of their own
+  const one = (type, prop, v) => {
+    d.root.aggs.content = [createNode(type)];
+    d.root.aggs.content[0].props[prop] = { m: 's', v };
+    return errors(d).length;
+  };
+  assert.deepEqual(['XL3 L4 M6 S12', 'l4 m6', 'foo', 'L13'].map((v) => one('l:Grid', 'defaultSpan', v)), [0, 0, 1, 1]);
+  assert.deepEqual(['gold,red', 'gold', 'gold, red'].map((v) => one('ColorPalette', 'colors', v)), [0, 1, 1]);
+  assert.deepEqual(['Error', 'Indication03', 'Good'].map((v) => one('ObjectStatus', 'state', v)), [0, 0, 1]);
 });
 
 test('the rows of a grid table come from its binding: nothing is dropped into them', () => {
@@ -636,6 +671,52 @@ test('an enumeration bound to an empty sample value is a problem: UI5 fails the 
   d.attributes[0].rows.length = 1;
   d.attributes[1].value = '';
   assert.match(errors(d)[0], /^StandardListItem\.type is bound to state, which is empty - UI5 fails the view on an empty type; it takes /);
+});
+
+test('a bound value is held to the property as UI5 does: each of these failed the view without a word', () => {
+  const d = createDesign();
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  const check = (prop, value, type, v) => {
+    d.attributes = [{ name: 't_i', type: 'table', fields: [{ name: 'T', type: 'string' }, { name: 'V', type }], rows: [{ T: 'a', V: v }] }, { name: 'v', type, value: v }];
+    bindListToTable(d, list.id, 'items', 't_i');
+    const item = list.aggs.items[0];
+    item.type = 'ObjectListItem';
+    delete item.props.description;
+    item.aggs.attributes = [];
+    item.props[prop] = value;
+    return errors(d).map((t) => t.replace(/ is not (one of|a CSS).*?( - UI5|$)/, ' ...$2'));
+  };
+  const V = { m: 'f', v: 'V' };
+  assert.deepEqual(check('numberState', V, 'string', 'Good'), ['ObjectListItem.numberState: 1 row of t_i sets V: "Good" ... - UI5 fails the view on it']);
+  assert.deepEqual(check('numberState', { m: 'b', v: 'v' }, 'string', 'Good'), ['ObjectListItem.numberState is bound to v: "Good" ... - UI5 fails the view on it']);
+  assert.deepEqual(check('numberState', V, 'int', '0'), ['ObjectListItem.numberState is enum, field V is int - UI5 fails the view on it']);
+  assert.deepEqual(check('selected', V, 'string', 'X'), ['ObjectListItem.selected is boolean, field V is string - UI5 fails the view on it']);
+  assert.deepEqual(check('icon', V, 'int', '1'), ['ObjectListItem.icon is icon, field V is int - UI5 fails the view on it']);
+  assert.deepEqual(check('number', V, 'int', '1'), []);
+  assert.deepEqual(check('numberState', V, 'string', 'Success'), []);
+  const text = page(d).aggs.content[0];
+  const bound = (prop, type, value) => {
+    d.attributes[1] = { name: 'v', type, value };
+    text.props = { [prop]: { m: 'b', v: 'v' } };
+    return validate(d).filter((i) => i.node === text.id).map((i) => i.level);
+  };
+  assert.deepEqual(bound('width', 'string', '10'), ['error']);
+  assert.deepEqual(bound('width', 'string', ''), []);
+  assert.deepEqual(bound('maxLines', 'decimal', '2.5'), ['error']);
+  assert.deepEqual(bound('maxLines', 'decimal', '2'), ['warning']);
+});
+
+test('the children of a tree without the field are no empty values: UI5 takes its default', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 't_n', type: 'table', fields: [{ name: 'T', type: 'string' }, { name: 'S', type: 'string' }, { name: 'NODES', type: 'table', fields: [{ name: 'T', type: 'string' }] }], rows: [{ T: 'a', S: 'Active', NODES: [{ T: 'b' }] }] }];
+  const tree = createNode('Tree');
+  insertNode(d, tree, page(d).id);
+  bindListToTable(d, tree.id, 'items', 't_n');
+  tree.aggs.items[0].props.type = { m: 'f', v: 'S' };
+  assert.deepEqual(errors(d), []);
+  d.attributes[0].fields[2].fields.push({ name: 'S', type: 'string' });
+  assert.match(errors(d)[0], /1 row of t_n leaves S empty/);
 });
 
 test('a stored design with rows of another shape is put right, not left to throw', async () => {

@@ -52,6 +52,13 @@ const altStr = { type: 'string', altAgg: true };
 // `loose`: a UI5 type of its own that the view writes as text (an enum typed
 // as string, a GridSpan, a string[] as a comma-separated list)
 const en = (values) => ({ type: 'enum', values });
+// `pattern`: what a text with a form of its own has to match - UI5 fails the
+// view on anything else (`list`: the property takes an array, which the view
+// writes with commas and no attribute of the class is)
+const SPAN = /^([Xx][Ll]([1-9]|1[0-2]))? ?([Ll]([1-9]|1[0-2]))? ?([Mm]([1-9]|1[0-2]))? ?([Ss]([1-9]|1[0-2]))?$/;
+const SHRINK_RATIO = /^\d+(\.\d)?:\d+(\.\d)?:\d+(\.\d)?$/;
+const SCREEN_WIDTH = /^(phone|tablet|desktop|x?x?small|medium|x?x?large|\d+(\.\d+)?(px|em|rem)|)$/i;
+const COLORS = /^[^\s,]+(,[^\s,]+){1,14}$/;
 
 const TOOLBARS = ['Toolbar', 'OverflowToolbar', 'Bar'];
 
@@ -161,7 +168,7 @@ export const CONTROLS = {
   },
   'l:Grid': {
     category: 'Layout',
-    props: { defaultSpan: { type: 'string', loose: true, hint: 'XL3 L4 M6 S12', sample: 'XL3 L4 M6 S12' }, hSpacing: float, vSpacing: float, width: size, position: en(['Left', 'Center', 'Right']), containerQuery: bool, visible: bool },
+    props: { defaultSpan: { type: 'string', loose: true, hint: 'XL3 L4 M6 S12', sample: 'XL3 L4 M6 S12', pattern: SPAN }, hSpacing: float, vSpacing: float, width: size, position: en(['Left', 'Center', 'Right']), containerQuery: bool, visible: bool },
     aggs: { content: {} },
     defaultAgg: 'content',
     init: { props: { defaultSpan: 'XL3 L4 M6 S12' } },
@@ -265,7 +272,7 @@ export const CONTROLS = {
   },
   'f:DynamicPageTitle': {
     category: 'Parts',
-    props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
+    props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6', pattern: SHRINK_RATIO }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
     aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
@@ -290,7 +297,7 @@ export const CONTROLS = {
   },
   'uxap:ObjectPageDynamicHeaderTitle': {
     category: 'Parts',
-    props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
+    props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6', pattern: SHRINK_RATIO }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
     aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
@@ -314,7 +321,7 @@ export const CONTROLS = {
   Title: { category: 'Display', props: { text: str, level: en(TITLE_LEVEL), titleStyle: en(TITLE_LEVEL), wrapping: bool, textAlign: en(TEXT_ALIGN), width: size, visible: bool }, init: { props: { text: 'Title' } } },
   Text: { category: 'Display', props: { text: str, wrapping: bool, maxLines: int, textAlign: en(TEXT_ALIGN), width: size, visible: bool }, init: { props: { text: 'Text' } } },
   Label: { category: 'Display', props: { text: str, required: bool, design: en(['Standard', 'Bold']), width: size, visible: bool }, init: { props: { text: 'Label' } } },
-  ObjectStatus: { category: 'Display', props: { title: str, text: str, state: { ...en(VALUE_STATE), loose: true }, icon: icon, visible: bool }, init: { props: { text: 'Status', state: 'Success' } } },
+  ObjectStatus: { category: 'Display', props: { title: str, text: str, state: { ...en(VALUE_STATE), loose: true, also: /^Indication0[1-5]$/ }, icon: icon, visible: bool }, init: { props: { text: 'Status', state: 'Success' } } },
   ObjectNumber: { category: 'Display', props: { number: str, unit: str, state: en(VALUE_STATE), emphasized: bool, visible: bool }, init: { props: { number: '100', unit: 'EUR' } } },
   ObjectIdentifier: { category: 'Display', props: { title: str, text: str, titleActive: bool, visible: bool }, events: ['titlePress'], init: { props: { title: 'Object', text: 'Description' } } },
   MessageStrip: { category: 'Display', props: { text: str, type: en(MESSAGE_TYPE), showIcon: bool, showCloseButton: bool, visible: bool }, init: { props: { text: 'Information', showIcon: 'true' } } },
@@ -494,7 +501,7 @@ export const CONTROLS = {
     defaultAgg: 'tokens',
     init: { aggs: { tokens: [{ type: 'Token', props: { key: 'A', text: 'Token A' } }, { type: 'Token', props: { key: 'B', text: 'Token B' } }] } },
   },
-  ColorPalette: { category: 'Input', props: { colors: { type: 'string', loose: true, hint: 'gold,darkorange,indianred - comma-separated, no spaces', sample: 'gold,darkorange' } }, events: ['colorSelect'] },
+  ColorPalette: { category: 'Input', props: { colors: { type: 'string', loose: true, hint: 'gold,darkorange,indianred - comma-separated, no spaces', sample: 'gold,darkorange', pattern: COLORS, list: true } }, events: ['colorSelect'] },
   PagingButton: { category: 'Input', props: { count: int, position: int, nextButtonTooltip: str, previousButtonTooltip: str, visible: bool }, events: ['positionChange'], init: { props: { count: '5' } } },
   'unified:FileUploader': { input: 'value',
     category: 'Input',
@@ -563,7 +570,7 @@ export const CONTROLS = {
   },
   Column: {
     category: 'Parts',
-    props: { width: size, hAlign: en(['Begin', 'Center', 'End', 'Left', 'Right', 'Initial']), minScreenWidth: { type: 'string', hint: 'Tablet, Desktop or 40em', sample: 'Tablet' }, demandPopin: bool, visible: bool },
+    props: { width: size, hAlign: en(['Begin', 'Center', 'End', 'Left', 'Right', 'Initial']), minScreenWidth: { type: 'string', hint: 'Tablet, Desktop or 40em', sample: 'Tablet', pattern: SCREEN_WIDTH }, demandPopin: bool, visible: bool },
     aggs: { header: { single: true } },
     defaultAgg: 'header',
   },
