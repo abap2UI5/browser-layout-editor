@@ -30,6 +30,12 @@ test('B6: {/NAME} becomes a binding of the attribute, {FIELD} a field of the bou
   assert.equal(r.expressions, 2);
 });
 
+test('the columns of a grid table hold the templates of its rows: {FIELD} there is a field', () => {
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:table="sap.ui.table"><table:Table rows="{/T_ROWS}"><table:columns><table:Column><table:template><Text text="{TITLE}"/></table:template></table:Column></table:columns></table:Table></mvc:View>', base());
+  assert.deepEqual(first(d).aggs.columns[0].aggs.template[0].props.text, { m: 'f', v: 'TITLE' });
+  assert.equal(importReport().expressions, 0);
+});
+
 test('a binding that names no attribute is reported, a table where a scalar is expected too', () => {
   const d = fromXml(VIEW(`<Page><Input value="{/CITY}"/><Input value="{/T_ROWS}"/><List items="{/NAME}"/><List items="{/T_OTHER}"/></Page>`), base());
   const inputs = first(d).aggs.content;

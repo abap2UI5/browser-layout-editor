@@ -333,9 +333,11 @@ export function fromXml(src, base, options = {}) {
     }
     if (el.text && c && c.props && c.props.text && !node.props.text) node.props.text = { m: 's', v: el.text };
     else if (el.text) report.attributes.push(`${local} text content`);
-    // the rows a bound aggregation repeats, for the template inside it
+    // the rows a bound aggregation repeats, for the template inside it - or
+    // inside the one that holds its templates (the columns of a grid table)
     const tableOf = (agg) => {
-      const b = node.props[agg];
+      const def = c && c.aggs && c.aggs[agg];
+      const b = node.props[(def && def.templateFor) || agg];
       if (b && b.m === 'b') {
         const a = attrs.get(b.v.toUpperCase());
         if (a && a.type === 'table') return a;
