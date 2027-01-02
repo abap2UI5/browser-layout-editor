@@ -872,8 +872,12 @@ export function validate(design) {
   const cn = checkClassName(design.className);
   if (cn) issues.push({ level: 'error', text: cn });
   const names = new Set();
+  // what an opened class declares itself stands there as its author wrote
+  // it, and compiled: no name, row type or use of it is the editor's to judge
+  const declared = new Set(((design.abap && design.abap.declared) || []).map((name) => name.toLowerCase()));
+  const own = (a) => !declared.has(a.name.toLowerCase());
   for (const a of design.attributes) {
-    const e = checkAttributeName(a.name);
+    const e = own(a) && checkAttributeName(a.name);
     if (e) issues.push({ level: 'error', text: `Attribute ${a.name}: ${e}` });
     if (names.has(a.name)) issues.push({ level: 'error', text: `Attribute ${a.name} is defined twice` });
     names.add(a.name);
@@ -890,7 +894,7 @@ export function validate(design) {
         }
       };
       checkFields(a.fields, a.name);
-      for (const t of tableTypes(a)) {
+      for (const t of own(a) ? tableTypes(a) : []) {
         if (t.name.length > 30) issues.push({ level: 'error', text: `Table ${a.name}: its row type ${t.name} is longer than 30 characters` });
       }
     }
@@ -900,7 +904,7 @@ export function validate(design) {
   // the same type (A-B_C and A_B-C), two tables, a type and an attribute
   const rowType = (a, path) => (path.length ? `${a.name}-${path.join('-')}` : a.name);
   const seenTypes = new Map();
-  for (const a of design.attributes.filter((x) => x.type === 'table')) {
+  for (const a of design.attributes.filter((x) => x.type === 'table' && own(x))) {
     for (const t of tableTypes(a)) {
       const first = seenTypes.get(t.name);
       if (!first) { seenTypes.set(t.name, { attr: a, path: t.path }); continue; }
@@ -918,7 +922,7 @@ export function validate(design) {
   }
   const attrByName = new Map(design.attributes.map((a) => [a.name, a]));
   for (const a of design.attributes) {
-    if (!attributeUsage(design, a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
+    if (own(a) && !attributeUsage(design, a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
     const rowValues = (fields, rows, where) => (rows || []).flatMap((r) => fields.flatMap((f) => (f.type === 'table'
       ? rowValues(f.fields || [], r[f.name], `${where}-${f.name}`)
       : [[f.type, r[f.name], `${where}-${f.name}`]])));
