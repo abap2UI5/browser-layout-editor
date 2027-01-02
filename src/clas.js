@@ -1322,41 +1322,6 @@ function leftBehind(design) {
   return gone.map((a) => a.name).filter((n) => new RegExp(`(?<![\\w-])${n}(?!\\w)`, 'i').test(code));
 }
 
-// The attributes the editor added under a name the opened class has given to
-// something else - a protected or private attribute, a method, a type: a
-// class has one namespace for them all, and declared again it does not
-// activate. The names are read once per source
-let componentsOf = { source: null, names: new Set() };
-function takenNames(design) {
-  const { source } = design.abap;
-  if (componentsOf.source !== source) componentsOf = { source, names: componentNames(source) };
-  const known = new Set((design.abap.declared || []).map((n) => n.toLowerCase()));
-  return design.attributes.map((a) => a.name).filter((n) => !known.has(n.toLowerCase()) && componentsOf.names.has(n.toLowerCase()));
-}
-
-// every component the class definition declares, in all its sections, lower case
-function componentNames(source) {
-  const mask = maskSource(source);
-  const names = new Set();
-  const def = /\bCLASS\s+\S+\s+DEFINITION\b[\s\S]*?\bENDCLASS\b/i.exec(mask);
-  if (!def) return names;
-  // the components of a structure (BEGIN OF ... END OF) are its own
-  let depth = 0;
-  for (const st of statementsOf(mask, def.index, def.index + def[0].length)) {
-    const text = mask.slice(st.start, st.end);
-    for (const kind of ['DATA', 'CLASS-DATA', 'CONSTANTS', 'TYPES', 'METHODS', 'CLASS-METHODS', 'EVENTS', 'CLASS-EVENTS', 'ALIASES']) {
-      for (const el of elementsOf(text, kind) || []) {
-        const m = /^(BEGIN\s+OF\s+|END\s+OF\s+)?(\w+)/i.exec(el);
-        if (!m) continue;
-        if (m[1] && /^END/i.test(m[1])) { depth -= 1; continue; }
-        if (!depth) names.add(m[2].toLowerCase());
-        if (m[1]) depth += 1;
-      }
-    }
-  }
-  return names;
-}
-
 // the attributes the PUBLIC SECTION of `source` declares, read once per source
 let sectionOf = { source: null, attributes: [] };
 function sourceAttributes(source) {
@@ -1406,7 +1371,6 @@ export function problems(design) {
     for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
   }
   if (design.abap && design.abap.source) {
-    for (const name of takenNames(design)) issues.push({ level: 'error', text: `Attribute ${name}: the class has something else of that name (a method, a type, an attribute that is not public) - take another name` });
     for (const name of leftBehind(design)) issues.push({ level: 'warning', text: `${name}: renamed or removed on the Data tab, but the class still declares it and its code uses it - change the class's code by hand` });
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
   }

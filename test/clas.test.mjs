@@ -867,14 +867,10 @@ test('an attribute renamed or removed that the opened class\'s own code uses is 
   assert.deepEqual(said(rename('plain', 'other')), [[], []], 'nothing in the class uses plain');
 });
 
-test('an attribute under a name the opened class has given away is an error, one under a name it declares is said', () => {
-  const src = selfNaming()
-    .replace('  PROTECTED SECTION.', '    DATA mo_ref TYPE REF TO object.\n\n  PROTECTED SECTION.\n    DATA: mv_count TYPE i, BEGIN OF ms_head, inner TYPE i, END OF ms_head.\n    METHODS: render IMPORTING iv TYPE i, refresh.');
-  const d = fromClass(src, createDesign());
-  for (const name of ['mv_count', 'ms_head', 'refresh', 'inner', 'iv', 'mo_ref', 'free']) d.attributes.push({ name, type: 'string', value: '' });
-  const said = (level, re) => problems(d).filter((p) => p.level === level && re.test(p.text)).map((p) => /(?:Attribute )?(\w+):/.exec(p.text)[1]);
-  assert.deepEqual(said('error', /something else of that name/), ['mv_count', 'ms_head', 'refresh']);
-  assert.deepEqual(said('warning', /the class declares it/), ['mo_ref']);
+test('an attribute added under a name the opened class declares with a type the Data tab has not is said', () => {
+  const d = fromClass(selfNaming().replace('  PROTECTED SECTION.', '    DATA mo_ref TYPE REF TO object.\n\n  PROTECTED SECTION.'), createDesign());
+  d.attributes.push({ name: 'mo_ref', type: 'string', value: '' });
+  assert.deepEqual(problems(d).filter((p) => /the class declares it/.test(p.text)).map((p) => p.text.split(':')[0]), ['mo_ref']);
   assert.ok(!/DATA mo_ref TYPE string/.test(classSource(d).source));
 });
 
