@@ -954,7 +954,7 @@ export function validate(design) {
         const pd = nodeDef && nodeDef.props && nodeDef.props[p];
         issues.push({
           level: 'error', text: `${n.type}.${p} is bound to ${v.v}, which is not an attribute`, node: n.id, prop: p,
-          fix: v.v && !checkAttributeName(v.v) ? { kind: 'createAttribute', name: v.v, type: isAgg ? 'table' : attrTypeFor(pd), label: `Create ${v.v}` } : undefined,
+          fix: v.v && !checkAttributeName(v.v) ? { kind: 'createAttribute', name: v.v, type: isAgg ? 'table' : attrTypeFor(pd), ...startValue(pd), label: `Create ${v.v}` } : undefined,
         });
       }
       else if (v.m === 'b') {
@@ -1118,6 +1118,12 @@ function boundText(type, p, def, e, said) {
 
 // Does an attribute of `attrType` fit a property of `def`? A boolean takes
 // a flag, a number a number, text takes anything that prints
+// the value a new attribute for a property starts with, where an empty one
+// fails the view: the first of an enumeration
+export function startValue(def) {
+  return def && def.type === 'enum' && def.values && def.values.length ? { value: def.values[0] } : {};
+}
+
 // the attribute type a property binds best: a flag, a number, a text
 export function attrTypeFor(def) {
   if (def && def.type === 'boolean') return 'bool';

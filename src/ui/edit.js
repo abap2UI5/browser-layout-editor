@@ -2,7 +2,7 @@
 // at the selection or at a drop, moving by drop, and the clipboard.
 import {
   createNode, clone, walk, findNode, newId, aggAccepts, insertNode, dropTarget, removeNode, moveNode, bindableAggs, bindListToTable,
-  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode,
+  isAncestor, attrTypeFor, startValue, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode,
 } from '../model.js';
 import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
@@ -188,7 +188,7 @@ export function newAttributeFor(d, nodeId, p, def) {
   while (d.attributes.some((a) => a.name === name) || checkAttributeName(name)) name = `${base}${++i}`;
   const cur = n.props[p];
   const type = attrTypeFor(def);
-  d.attributes.push({ name, type, value: cur && cur.m === 's' ? (type === 'bool' ? cur.v === 'true' : cur.v) : type === 'bool' ? false : '' });
+  d.attributes.push({ name, type, value: cur && cur.m === 's' && cur.v !== '' ? (type === 'bool' ? cur.v === 'true' : cur.v) : type === 'bool' ? false : startValue(def).value ?? '' });
   n.props[p] = { m: 'b', v: name };
   return name;
 }

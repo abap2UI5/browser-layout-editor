@@ -251,7 +251,7 @@ function applyFix(fix) {
       if (d.attributes.some((a) => a.name === fix.name)) return;
       d.attributes.push(fix.type === 'table'
         ? { name: fix.name, type: 'table', fields: [{ name: 'TEXT', type: 'string' }], rows: [{ TEXT: 'Row 1' }] }
-        : { name: fix.name, type: fix.type, value: fix.type === 'bool' ? false : '' });
+        : { name: fix.name, type: fix.type, value: fix.value ?? (fix.type === 'bool' ? false : '') });
     });
   } else if (fix.kind === 'removeAttribute') {
     commit((d) => { d.attributes = d.attributes.filter((a) => a.name !== fix.name); });

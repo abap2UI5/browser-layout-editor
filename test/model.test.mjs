@@ -581,6 +581,9 @@ test('a check that can be fixed says how - and the fix is data, not code', () =>
   assert.deepEqual(fix(/is bound to missing_name/), { kind: 'createAttribute', name: 'missing_name', type: 'string', label: 'Create missing_name' });
   assert.equal(issues.find((i) => /is bound to missing_name/.test(i.text)).prop, 'value');
   assert.equal(fix(/unused is public/).kind, 'removeAttribute');
+  // an empty enumeration would be the next problem
+  input.props.valueState = { m: 'b', v: 'missing_state' };
+  assert.equal(validate(d).find((i) => /is bound to missing_state/.test(i.text)).fix.value, 'None');
   assert.equal(fix(/Tree: its items/).kind, 'nodesTable');
   assert.doesNotThrow(() => JSON.stringify(issues));
 });
