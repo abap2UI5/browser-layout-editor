@@ -136,6 +136,37 @@ test('a property switched to another kind of value keeps what it said', async ({
   await expect(prop(page, 'value').locator('.val input')).toHaveValue('Jane Doe');
 });
 
+test('a select of the properties shows what is set, also what it does not offer', async ({ designer: page }) => {
+  const shown = (select) => select.evaluate((s) => s.selectedOptions[0]?.textContent);
+  const button = (await nodeIds(page, 'Button'))[0];
+  const setProps = (id, props) => page.evaluate(([i, p]) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    Object.assign(walk(d.root).props, p);
+    return i;
+  }), [id, props]);
+  // an enum value of a file, a binding to nothing yet, one to a flag
+  await setProps(button, { type: { m: 's', v: 'Emphasizd' }, text: { m: 'b', v: '' } });
+  const type = prop(page, 'type').locator('.val select');
+  await expect.poll(() => shown(type)).toBe('Emphasizd (not valid)');
+  await type.selectOption('');
+  await expect.poll(() => shown(type)).toBe('— default (Default) —');
+  await expect.poll(() => shown(prop(page, 'text').locator('.val select'))).toBe('— choose —');
+  await prop(page, 'text').locator('.val select').selectOption('name');
+  await page.evaluate(() => window.designer.commit((d) => { d.attributes.push({ name: 'flag', type: 'bool', value: true }); }));
+  await setProps(button, { text: { m: 'b', v: 'flag' } });
+  await expect.poll(() => shown(prop(page, 'text').locator('.val select'))).toBe('flag : bool');
+  // rows from an expression, or from a table that is gone: not static items
+  await page.evaluate(() => window.designer.addControl('List'));
+  const list = (await nodeIds(page, 'List'))[0];
+  const rows = page.getByLabel('Bind items to a table');
+  await setProps(list, { items: { m: 'x', v: "{path:'/T_X'}" } });
+  await expect.poll(() => shown(rows)).toBe("ƒx {path:'/T_X'}");
+  await setProps(list, { items: { m: 'b', v: 't_gone' } });
+  await expect.poll(() => shown(rows)).toBe('t_gone (missing)');
+  await rows.selectOption('');
+  await expect.poll(() => shown(rows)).toBe('— no table attribute yet —');
+});
+
 test('the outline filter shows the matches and the way to them', async ({ designer: page }) => {
   await page.getByRole('tab', { name: 'Outline' }).click();
   await page.locator('#layersFilter').fill('switch');

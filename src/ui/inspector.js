@@ -71,7 +71,10 @@ export function renderInspector() {
     // the table fields of the row this list sits in: a list in a list
     const rowFields = ctx ? (ctx.fields || []).filter((f) => f.type === 'table') : [];
     const b = node.props[agg];
-    const cur = b && b.m === 'b' ? b.v : b && b.m === 'f' ? `#${b.v}` : '';
+    const cur = b && b.m === 'b' ? b.v : b && b.m === 'f' ? `#${b.v}` : b && b.v ? 'ƒx' : '';
+    // bound to what is not offered - a deleted table, an expression of an
+    // opened class: shown as it is, never as static items
+    const offered = !cur || tables.some((t) => t.name === cur) || rowFields.some((f) => `#${f.name}` === cur);
     const tree = node.type === 'Tree';
     box.append(group('Rows', h('div', {},
       h('div', { class: 'add-row' },
@@ -88,10 +91,11 @@ export function renderInspector() {
             });
           },
         }, h('option', { value: '', text: tree ? '— not bound yet —' : tables.length ? '— static items —' : '— no table attribute yet —' }),
+        offered ? null : h('option', { value: cur, selected: 'selected', text: cur === 'ƒx' ? `ƒx ${b.v}` : `${cur} (missing)` }),
         options(tables.map((t) => t.name), cur),
         rowFields.length ? h('optgroup', { label: `table fields of the row (${ctx.name})` }, options(rowFields.map((f) => `#${f.name}`), cur, Object.fromEntries(rowFields.map((f) => [`#${f.name}`, `# ${f.name}`])))) : null),
         h('button', { onclick: () => newTableFor(node, agg), title: tree ? 'Create a table attribute with a table field for the children and bind the nodes to it' : 'Create a table attribute and bind the rows to it' }, tree ? '+ Nodes table' : '+ Table')),
-      h('p', { class: 'hint', text: cur
+      h('p', { class: 'hint', text: cur === 'ƒx' ? 'The rows come from an expression. Pick a table to bind to it instead.' : cur
         ? tree
           ? `One node per row of ${cur}; the children come from its table field${b.arr ? ` ${b.arr}` : ''}. The template's properties take the row's fields (#).`
           : `One line per row of ${cur}. The template inside repeats per row; its properties take the row's fields (#).`
@@ -306,6 +310,13 @@ function switchKind(d, n, p, def, to, ctx) {
   }
 }
 
+// the option of a binding that names nothing of the list: none chosen yet,
+// or one that is gone - without it the select would show the first there is
+function notOffered(name, list) {
+  if (list.some((x) => x.name === name)) return null;
+  return h('option', { value: name || '', selected: 'selected', text: name ? `${name} (missing)` : '— choose —' });
+}
+
 function propRow(node, p, def, ctx, dflt) {
   const d = state.design;
   const value = node.props[p];
@@ -328,11 +339,16 @@ function propRow(node, p, def, ctx, dflt) {
     const v = value ? value.v : '';
     if (def.type === 'enum' || def.type === 'boolean') {
       const vals = def.type === 'boolean' ? ['true', 'false'] : def.values;
+      const bad = checkStatic(def, v);
       editor = h('select', {
+        class: bad ? 'invalid' : null,
+        title: bad || null,
         'aria-label': p,
         'data-focus': focusKey,
         onchange: (e) => update((n) => { if (e.target.value) n.props[p] = { m: 's', v: e.target.value }; else delete n.props[p]; }),
-      }, h('option', { value: '', text: dflt != null && dflt !== '' ? `— default (${dflt}) —` : '— default —' }), options(vals, v));
+      }, h('option', { value: '', text: dflt != null && dflt !== '' ? `— default (${dflt}) —` : '— default —' }),
+      // a value this UI5 does not know, from a file: shown, so it can be reset
+      bad ? h('option', { value: v, selected: 'selected', text: `${v} (not valid)` }) : null, options(vals, v));
     } else {
       const bad = checkStatic(def, v);
       editor = h('input', {
@@ -353,22 +369,22 @@ function propRow(node, p, def, ctx, dflt) {
       });
     }
   } else if (m === 'b') {
-    const attrs = d.attributes.filter((a) => attributeFits(def, a.type));
+    const attrs = d.attributes.filter((a) => attributeFits(def, a.type) || (a.name === value.v && a.type !== 'table'));
     editor = h('div', { class: 'val' },
       h('select', {
         'aria-label': `${p}: attribute`,
         'data-focus': `${focusKey}-attr`,
         onchange: (e) => update((n) => { n.props[p].v = e.target.value; }),
-      }, value.v && !attrs.some((a) => a.name === value.v) ? h('option', { value: value.v, text: `${value.v} (missing)` }) : null,
+      }, notOffered(value.v, attrs),
       options(attrs.map((a) => a.name), value.v, Object.fromEntries(attrs.map((a) => [a.name, `${a.name} : ${a.type}`])))),
       h('button', { class: 'icon', title: 'New attribute for this property', 'aria-label': 'New attribute', onclick: () => newAttrFor(node, p, def) }, '+'));
   } else if (m === 'f') {
-    const fields = ctx ? ctx.fields : [];
+    const fields = (ctx ? ctx.fields : []).filter((f) => f.type !== 'table');
     editor = h('select', {
       'aria-label': `${p}: field`,
       'data-focus': `${focusKey}-field`,
       onchange: (e) => update((n) => { n.props[p].v = e.target.value; }),
-    }, value.v && !fields.some((f) => f.name === value.v) ? h('option', { value: value.v, text: `${value.v} (missing)` }) : null,
+    }, notOffered(value.v, fields),
     options(fields.map((f) => f.name), value.v));
   } else {
     editor = h('input', {
