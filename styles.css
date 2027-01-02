@@ -107,7 +107,7 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 input, select { border-color: var(--field); border-radius: 4px; }
-input.invalid { border-color: var(--error); background: color-mix(in srgb, var(--error) 6%, var(--panel)); }
+input.invalid, select.invalid { border-color: var(--error); background: color-mix(in srgb, var(--error) 6%, var(--panel)); }
 
 /* ---------------------------------------------------------- app bar */
 .extra { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: start; }
@@ -272,6 +272,7 @@ button.cmd { display: flex; gap: 10px; align-items: center; min-width: 210px; ju
 .prop.set > label { color: var(--text); font-weight: 600; }
 .prop .val { display: flex; gap: 4px; min-width: 0; }
 .prop .val > * { flex: 1; min-width: 0; }
+.prop .val textarea { resize: vertical; }
 .prop .val > button { flex: none; }
 .kind {
   appearance: none; -webkit-appearance: none; width: 34px; padding: 3px 0; text-align: center; text-align-last: center; font: 600 11px var(--mono);
@@ -408,7 +409,7 @@ table.rows .nested-rows { margin: 2px 0 2px 12px; border-left: 2px solid var(--l
 .codeblock .ln.skip { color: var(--muted); font-style: italic; padding-top: 4px; padding-bottom: 4px; }
 /* the text of a control, edited on the canvas */
 .inline-edit { position: fixed; z-index: 55; padding: 4px 8px; border: 2px solid var(--accent); border-radius: 6px; background: var(--panel); color: var(--text);
-  box-shadow: 0 4px 16px rgba(0,0,0,.2); font-size: 14px; outline: none; }
+  box-shadow: 0 4px 16px rgba(0,0,0,.2); font-size: 14px; outline: none; resize: none; }
 /* the keyboard shortcuts */
 table.keys { border-collapse: collapse; width: 100%; }
 table.keys td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }

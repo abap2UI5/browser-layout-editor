@@ -117,10 +117,176 @@ test('an event name the design has already is offered again', async ({ designer:
   await expect(page.locator('#inspector .event input').first()).toHaveAttribute('list', 'eventNames');
 });
 
+test('an event is named after the text as it is now, by a name the class can have', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[1]);
+  const press = page.getByLabel('Event press');
+  const suggested = async (text) => {
+    await press.fill('');
+    await prop(page, 'text').locator('.val input').fill(text);
+    await press.focus();
+    await page.keyboard.press('Enter');
+    return press.inputValue();
+  };
+  expect(await suggested('Send order')).toBe('SEND_ORDER');
+  expect(await suggested('1. Check, 2. send')).toBe('CHECK_2_SEND');
+  const long = await suggested('I have read and understood the terms and conditions of this shop');
+  expect(long).toMatch(/^I_HAVE_READ[A-Z_]*[A-Z]$/);
+  expect(long.length).toBeLessThanOrEqual(30);
+  // a name that cannot be one is marked when the panel is drawn anew, too
+  await press.fill('1X');
+  await expect(press).toHaveClass(/invalid/);
+  await prop(page, 'enabled').locator('.val select').selectOption('false');
+  await expect(prop(page, 'enabled')).toHaveClass(/set/);
+  await expect(press).toHaveClass(/invalid/);
+  await expect(press).toHaveAttribute('title', /starting with a letter/);
+});
+
+test('what is pressed in the properties never leaves the keys to the canvas', async ({ designer: page }) => {
+  const input = (await nodeIds(page, 'Input'))[0];
+  // a control the catalogue does not know takes any property
+  await page.evaluate((i) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    walk(d.root).type = 'Unheard';
+    return i;
+  }), input);
+  const name = page.getByLabel('Property name');
+  await name.fill('myText');
+  await name.press('Enter');
+  const value = prop(page, 'myText').locator('.val input');
+  await expect(value).toBeFocused();
+  await page.keyboard.press('Backspace');
+  await prop(page, 'myText').locator('.kind').selectOption('b');
+  await prop(page, 'myText').getByRole('button', { name: 'New attribute' }).click();
+  await expect(prop(page, 'myText').locator('.val select')).toBeFocused();
+  await page.getByRole('button', { name: 'Remove myText' }).click();
+  await expect(prop(page, 'myText')).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  expect(await nodeIds(page, 'Unheard')).toEqual([input]);
+});
+
+test('a group of the properties the user closed stays closed after an edit', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[0]);
+  const group = page.locator('#inspector details', { has: page.getByRole('heading', { name: 'Appearance' }) });
+  await group.locator('summary').click();
+  await prop(page, 'enabled').locator('.val select').selectOption('false');
+  await expect(prop(page, 'enabled')).toHaveClass(/set/);
+  await expect(group).not.toHaveAttribute('open');
+  // what the filter finds is never behind a closed group
+  await page.getByLabel('Filter properties').fill('width');
+  await expect(prop(page, 'width')).toBeVisible();
+  await page.getByLabel('Filter properties').fill('');
+  await expect(group).not.toHaveAttribute('open');
+  await group.locator('summary').click();
+  await expect(prop(page, 'width')).toBeVisible();
+});
+
+test('an input method composes into the property filter and into an event name', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[1]);
+  const cdp = await page.context().newCDPSession(page);
+  // a word as an input method - every keyboard of Android - writes it
+  const compose = async (word) => {
+    for (let i = 1; i <= word.length; i++) await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i });
+    await cdp.send('Input.insertText', { text: word });
+  };
+  const filter = page.getByLabel('Filter properties');
+  await filter.focus();
+  await compose('wid');
+  await expect(filter).toHaveValue('wid');
+  await expect(prop(page, 'width')).toBeVisible();
+  await expect(prop(page, 'text')).toHaveCount(0);
+  await filter.fill('');
+  const press = page.getByLabel('Event press');
+  await press.fill('');
+  await press.focus();
+  await compose('save');
+  await expect(press).toHaveValue('SAVE');
+  // one letter that becomes two: the caret goes behind both
+  await press.fill('');
+  await page.keyboard.type('straße');
+  await expect(press).toHaveValue('STRASSE');
+});
+
+test('set only, ticked by key, keeps the focus: Delete does not delete the control', async ({ designer: page }) => {
+  const button = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((id) => window.designer.select(id), button);
+  const only = page.getByLabel('set only');
+  await only.focus();
+  await page.keyboard.press('Space');
+  await expect(prop(page, 'width')).toHaveCount(0);
+  await expect(only).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await nodeIds(page, 'Button')).toContain(button);
+});
+
 test('the properties show the default of the canvas\'s UI5', async ({ designer: page }) => {
   await page.locator('.ins-item[data-type="Button"]').click();
   await expect(prop(page, 'type').locator('.val select option').first()).toHaveText('— default (Default) —');
   await expect(prop(page, 'enabled').locator('.val select option').first()).toHaveText('— default (true) —');
+});
+
+test('a property switched to another kind of value keeps what it said', async ({ designer: page }) => {
+  const button = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((id) => window.designer.select(id), button);
+  const text = () => page.evaluate((id) => {
+    const walk = (n) => { if (n.id === id) return n; for (const l of Object.values(n.aggs || {})) for (const c of l) { const r = walk(c); if (r) return r; } return null; };
+    return walk(window.designer.state.design.root).props.text;
+  }, button);
+  const kind = prop(page, 'text').locator('.kind');
+  const field = prop(page, 'text').locator('.val input');
+  // what was typed just now, not what the panel was drawn with
+  await field.fill('Send order');
+  await kind.selectOption('x');
+  expect(await text()).toEqual({ m: 'x', v: 'Send order' });
+  await prop(page, 'text').getByLabel('text: expression').fill('{= ${/NAME} ? 1 : 2 }');
+  await kind.selectOption('b');
+  await expect(prop(page, 'text').locator('.val select')).toHaveValue('name');
+  await kind.selectOption('s');
+  await expect(field).toHaveValue('Send order');
+  await kind.selectOption('x');
+  await expect(field).toHaveValue('{= ${/NAME} ? 1 : 2 }');
+  // a path becomes the binding it names
+  await field.fill('{/CITY}');
+  await kind.selectOption('b');
+  await expect(prop(page, 'text').locator('.val select')).toHaveValue('city');
+  // a new attribute starts with the text
+  await prop(page, 'text').getByRole('button', { name: 'New attribute' }).click();
+  expect(await text()).toEqual({ m: 'b', v: 'button_text' });
+  expect(await page.evaluate(() => window.designer.state.design.attributes.find((a) => a.name === 'button_text').value)).toBe('Send order');
+  // a binding that was there from the start: the text it shows
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Input'))[0]);
+  await prop(page, 'value').locator('.kind').selectOption('s');
+  await expect(prop(page, 'value').locator('.val input')).toHaveValue('Jane Doe');
+});
+
+test('a select of the properties shows what is set, also what it does not offer', async ({ designer: page }) => {
+  const shown = (select) => select.evaluate((s) => s.selectedOptions[0]?.textContent);
+  const button = (await nodeIds(page, 'Button'))[0];
+  const setProps = (id, props) => page.evaluate(([i, p]) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    Object.assign(walk(d.root).props, p);
+    return i;
+  }), [id, props]);
+  // an enum value of a file, a binding to nothing yet, one to a flag
+  await setProps(button, { type: { m: 's', v: 'Emphasizd' }, text: { m: 'b', v: '' } });
+  const type = prop(page, 'type').locator('.val select');
+  await expect.poll(() => shown(type)).toBe('Emphasizd (not valid)');
+  await type.selectOption('');
+  await expect.poll(() => shown(type)).toBe('— default (Default) —');
+  await expect.poll(() => shown(prop(page, 'text').locator('.val select'))).toBe('— choose —');
+  await prop(page, 'text').locator('.val select').selectOption('name');
+  await page.evaluate(() => window.designer.commit((d) => { d.attributes.push({ name: 'flag', type: 'bool', value: true }); }));
+  await setProps(button, { text: { m: 'b', v: 'flag' } });
+  await expect.poll(() => shown(prop(page, 'text').locator('.val select'))).toBe('flag : bool');
+  // rows from an expression, or from a table that is gone: not static items
+  await page.evaluate(() => window.designer.addControl('List'));
+  const list = (await nodeIds(page, 'List'))[0];
+  const rows = page.getByLabel('Bind items to a table');
+  await setProps(list, { items: { m: 'x', v: "{path:'/T_X'}" } });
+  await expect.poll(() => shown(rows)).toBe("ƒx {path:'/T_X'}");
+  await setProps(list, { items: { m: 'b', v: 't_gone' } });
+  await expect.poll(() => shown(rows)).toBe('t_gone (missing)');
+  await rows.selectOption('');
+  await expect.poll(() => shown(rows)).toBe('— no table attribute yet —');
 });
 
 test('the outline filter shows the matches and the way to them', async ({ designer: page }) => {
@@ -398,6 +564,65 @@ test('a double-click on the canvas edits the text of a control there', async ({ 
     const walk = (n) => { if (n.id === x) return n; for (const l of Object.values(n.aggs || {})) for (const c of l) { const r = walk(c); if (r) return r; } return null; };
     return walk(window.designer.state.design.root).props.text.v;
   }, id)).toBe('Ship it');
+});
+
+test('a text of several lines keeps them, edited in the properties and on the canvas', async ({ designer: page }) => {
+  // a line break, as an opened class or an imported view may have it
+  const id = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((i) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    walk(d.root).props.text = { m: 's', v: 'one\ntwo' };
+    return i;
+  }), id);
+  const text = () => page.evaluate((i) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    return walk(window.designer.state.design.root).props.text.v;
+  }, id);
+  const field = prop(page, 'text').getByLabel('text', { exact: true });
+  await expect(field).toHaveValue('one\ntwo');
+  await field.press('ControlOrMeta+End');
+  await page.keyboard.type('!');
+  expect(await text()).toBe('one\ntwo!');
+  const control = preview(page).locator(`[id$="--${id}"]`).first();
+  await expect(control).toContainText('two!');
+  await control.dblclick();
+  const inline = page.locator('.inline-edit');
+  await expect(inline).toHaveValue('one\ntwo!');
+  await inline.press('ControlOrMeta+End');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('three');
+  await page.keyboard.press('Enter');
+  await expect(inline).toHaveCount(0);
+  expect(await text()).toBe('one\ntwo!\nthree');
+});
+
+test('the field over the canvas leaves an input method its Enter, and the editor its Ctrl+S', async ({ designer: page }) => {
+  const id = (await nodeIds(page, 'Button'))[0];
+  await preview(page).locator(`[id$="--${id}"]`).first().dblclick();
+  const inline = page.locator('.inline-edit');
+  await expect(inline).toBeFocused();
+  // the Enter that takes the word the input method offers
+  await inline.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  await expect(inline).toHaveCount(1);
+  await page.keyboard.type('Order');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => page.evaluate(() => (localStorage.getItem('abap2ui5-designer:library') || '').includes('Order'))).toBe(true);
+});
+
+test('on a phone the field over a control at the right edge is on screen', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.root.aggs.content[0].aggs.content = Array.from({ length: 8 }, (_, i) => ({ id: `nq${i}`, type: 'Button', props: { text: { m: 's', v: `Go ${i}` } }, events: {}, aggs: {} }));
+  }));
+  await page.setViewportSize({ width: 390, height: 800 });
+  const buttons = preview(page).locator('[id*="--nq"]:is(button)');
+  await expect(buttons).toHaveCount(8);
+  await page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); }));
+  const boxes = (await Promise.all((await buttons.all()).map((b) => b.boundingBox()))).filter(Boolean);
+  const right = boxes.reduce((a, b) => (b.x > a.x ? b : a));
+  expect(right.x).toBeGreaterThan(200);
+  await page.mouse.dblclick(right.x + right.width / 2, right.y + right.height / 2);
+  const field = await page.locator('.inline-edit').boundingBox();
+  expect(field.x + field.width).toBeLessThanOrEqual(390);
 });
 
 test('the editor is light, dark or as the system, and keeps the choice for every abap2UI5 tool', async ({ designer: page }) => {

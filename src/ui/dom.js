@@ -42,6 +42,14 @@ export function options(values, selected, labels = {}) {
 // editor's. Safari ends the composition before that key, 229 tells it there.
 export const composing = (e) => !!e.isComposing || e.keyCode === 229;
 
+// the field for a text: one line, or several when the text has them - an
+// <input> drops the line breaks, and the first letter typed would lose
+// them in the design
+export function textField(attrs) {
+  const lines = String(attrs.value ?? '').split(/\r\n|[\r\n]/).length;
+  return h(lines > 1 ? 'textarea' : 'input', lines > 1 ? { rows: Math.min(lines, 6), ...attrs } : attrs);
+}
+
 let toastTimer = null;
 let toastEl = null;
 
