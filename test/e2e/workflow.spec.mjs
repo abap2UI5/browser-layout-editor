@@ -459,6 +459,49 @@ test('a double-click on the canvas edits the text of a control there', async ({ 
   }, id)).toBe('Ship it');
 });
 
+test('a text of several lines keeps them, edited in the properties and on the canvas', async ({ designer: page }) => {
+  // a line break, as an opened class or an imported view may have it
+  const id = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((i) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    walk(d.root).props.text = { m: 's', v: 'one\ntwo' };
+    return i;
+  }), id);
+  const text = () => page.evaluate((i) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    return walk(window.designer.state.design.root).props.text.v;
+  }, id);
+  const field = prop(page, 'text').getByLabel('text', { exact: true });
+  await expect(field).toHaveValue('one\ntwo');
+  await field.press('ControlOrMeta+End');
+  await page.keyboard.type('!');
+  expect(await text()).toBe('one\ntwo!');
+  const control = preview(page).locator(`[id$="--${id}"]`).first();
+  await expect(control).toContainText('two!');
+  await control.dblclick();
+  const inline = page.locator('.inline-edit');
+  await expect(inline).toHaveValue('one\ntwo!');
+  await inline.press('ControlOrMeta+End');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('three');
+  await page.keyboard.press('Enter');
+  await expect(inline).toHaveCount(0);
+  expect(await text()).toBe('one\ntwo!\nthree');
+});
+
+test('the field over the canvas leaves an input method its Enter, and the editor its Ctrl+S', async ({ designer: page }) => {
+  const id = (await nodeIds(page, 'Button'))[0];
+  await preview(page).locator(`[id$="--${id}"]`).first().dblclick();
+  const inline = page.locator('.inline-edit');
+  await expect(inline).toBeFocused();
+  // the Enter that takes the word the input method offers
+  await inline.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })));
+  await expect(inline).toHaveCount(1);
+  await page.keyboard.type('Order');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => page.evaluate(() => (localStorage.getItem('abap2ui5-designer:library') || '').includes('Order'))).toBe(true);
+});
+
 test('the editor is light, dark or as the system, and keeps the choice for every abap2UI5 tool', async ({ designer: page }) => {
   const theme = () => page.evaluate(() => document.documentElement.dataset.theme || '');
   const btn = page.locator('#btnTheme');

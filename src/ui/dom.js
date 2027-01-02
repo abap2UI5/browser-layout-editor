@@ -27,6 +27,14 @@ export function options(values, selected, labels = {}) {
   return values.map((v) => h('option', { value: v, selected: v === selected ? 'selected' : null, text: labels[v] ?? v }));
 }
 
+// the field for a text: one line, or several when the text has them - an
+// <input> drops the line breaks, and the first letter typed would lose
+// them in the design
+export function textField(attrs) {
+  const lines = String(attrs.value ?? '').split(/\r\n|[\r\n]/).length;
+  return h(lines > 1 ? 'textarea' : 'input', lines > 1 ? { rows: Math.min(lines, 6), ...attrs } : attrs);
+}
+
 let toastTimer = null;
 
 // The bar's status line (index.html, #statusText): what was last done, in

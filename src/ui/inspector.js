@@ -6,7 +6,7 @@ import {
   attributeFits, checkEventName, checkStatic, collectEvents,
 } from '../model.js';
 import { state, commit, selectedIds } from './store.js';
-import { $, h, options, toast, choose, displayType, rememberFocus, restoreFocus } from './dom.js';
+import { $, h, textField, options, toast, choose, displayType, rememberFocus, restoreFocus } from './dom.js';
 import { newTableAttribute, offerRows, newAttributeFor } from './edit.js';
 import { WRAPPERS, wrapSelection, deleteSelection } from './actions.js';
 import { propertyDefaults } from './preview.js';
@@ -375,7 +375,7 @@ function propRow(node, p, def, ctx, dflt) {
       bad ? h('option', { value: v, selected: 'selected', text: `${v} (not valid)` }) : null, options(vals, v));
     } else {
       const bad = checkStatic(def, v);
-      editor = h('input', {
+      editor = textField({
         value: v,
         class: bad ? 'invalid' : null,
         title: bad || null,
@@ -411,7 +411,7 @@ function propRow(node, p, def, ctx, dflt) {
     }, notOffered(value.v, fields),
     options(fields.map((f) => f.name), value.v));
   } else {
-    editor = h('input', {
+    editor = textField({
       value: value.v || '',
       'aria-label': `${p}: expression`,
       'data-focus': focusKey,
@@ -450,6 +450,6 @@ export function focusProp(p) {
   row.scrollIntoView({ block: 'center' });
   row.classList.add('flash');
   setTimeout(() => row.classList.remove('flash'), 1200);
-  const ed = row.querySelector('.val input, .val select');
+  const ed = row.querySelector('.val input, .val textarea, .val select');
   if (ed) ed.focus();
 }
