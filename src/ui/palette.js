@@ -35,7 +35,8 @@ function commands() {
   });
   const action = (title, run, detail) => list.push({ kind: 'action', title, detail, run });
   if (noEdit) action('Switch to Edit', () => $('[data-mode="design"]').click(), 'Try uses the view - insert, delete, duplicate, cut, paste, move, wrap, undo and the File menu\'s New, Open and Import are in Edit');
-  action('Show design and code', () => setView('split'));
+  // on a phone the panes below stand in for the Design / Split / Code switch
+  if (!onPhone()) action('Show design and code', () => setView('split'));
   // the Export menu, entry for entry (EXPORT_ENTRIES in src/family.js)
   action(EXPORT_ENTRIES.zip, exportZip, 'Export');
   action(EXPORT_ENTRIES.copyAbap, () => copyText(generateClassSource(state.design), 'ABAP'), 'Export');
@@ -54,8 +55,8 @@ function commands() {
   if (!noEdit) action('Open design, view or class', () => openFile('.json,.xml,.abap'));
   if (!noEdit) action('Drafts', recentDialog, 'kept in this browser, and recent');
   if (!noEdit) action('Insert any UI5 control by class name', insertByNameDialog, 'e.g. sap.m.Wizard');
-  action('Show design only', () => setView('canvas'));
-  action('Show code only', () => setView('code'));
+  if (!onPhone()) action('Show design only', () => setView('canvas'));
+  if (!onPhone()) action('Show code only', () => setView('code'));
   if (!noEdit) action('Paste', pasteSelection, 'Ctrl+V');
   action('Help', helpDialog, `${KEYS.help} - what the editor does, and its keyboard shortcuts`);
   if (!noEdit) action('Undo', undo, 'Ctrl+Z');

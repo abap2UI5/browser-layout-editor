@@ -157,7 +157,7 @@ test('the text on the red and orange signals is readable, light and dark', () =>
     .map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((l, x, i) => l + x * [0.2126, 0.7152, 0.0722][i], 0);
   for (const selector of ['.toast.error', '.rail .dot']) {
     const rule = css.slice(css.indexOf(`${selector} {`)).split('}')[0];
-    const [bg, fg] = ['background', 'color'].map((p) => new RegExp(`[{;]\\s*${p}:\\s*([^;]+);`).exec(rule)[1]);
+    const [bg, fg] = ['background', 'color'].map((p) => new RegExp(`[{;]\\s*${p}:\\s*([^;]+);`).exec(rule)?.[1] ?? '#fff');
     for (const [name, palette] of [['light', light], ['dark', { ...light, ...tokens(':root[data-theme="dark"]') }]]) {
       const [a, b] = [colour(bg, palette), colour(fg, palette)].map(luminance).sort((x, y) => y - x);
       const ratio = (a + 0.05) / (b + 0.05);

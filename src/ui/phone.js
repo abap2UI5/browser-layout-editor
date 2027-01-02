@@ -20,6 +20,8 @@ export const PANES = [
 const media = typeof matchMedia === 'function' ? matchMedia(PHONE) : null;
 export const onPhone = () => !!(media && media.matches);
 
+let shown = () => {};
+
 export function showPane(id) {
   if (!PANES.some((p) => p.id === id)) return;
   $('#workspace').dataset.pane = id;
@@ -29,14 +31,16 @@ export function showPane(id) {
     b.setAttribute('aria-selected', String(on));
     b.tabIndex = on ? 0 : -1;
   }
+  shown(id);
 }
 
-// `onShow(id)`: a pane came on screen (it may need rendering)
+// `onShow(id)`: a pane came on screen (it may need rendering), whoever
+// brought it there - the pills, the palette, a control inserted
 export function wirePhoneTabs(onShow) {
   wirePhoneBar();
   const tabs = [...document.querySelectorAll('#phoneTabs [data-pane]')];
   for (const b of tabs) {
-    b.addEventListener('click', () => { showPane(b.dataset.pane); onShow(b.dataset.pane); });
+    b.addEventListener('click', () => showPane(b.dataset.pane));
   }
   // arrow keys from tab to tab, as a tablist does
   $('#phoneTabs').addEventListener('keydown', (e) => {
@@ -53,9 +57,15 @@ export function wirePhoneTabs(onShow) {
   // landed, so the Design pane comes forward (a click on the canvas never
   // changes the pane)
   $('#insertList').addEventListener('click', (e) => {
-    if (onPhone() && e.target.closest('.ins-item')) { showPane('canvas'); onShow('canvas'); }
+    if (onPhone() && e.target.closest('.ins-item')) showPane('canvas');
   });
+  // a problem goes to its control: on a phone to the pane that shows it -
+  // before the list takes the click and focuses the property there
+  $('#issuesPanel').addEventListener('click', (e) => {
+    if (onPhone() && e.target.closest('.issue.at') && !e.target.closest('.fix')) showPane('inspector');
+  }, true);
   showPane($('#workspace').dataset.pane || 'canvas');
+  shown = onShow;
 }
 
 function wirePhoneBar() {

@@ -143,7 +143,8 @@ function renderAll(opts = {}) {
   renderIssues();
   renderCrumbs();
   renderInsertTarget();
-  if (state.view !== 'canvas') renderCode();
+  // (on a phone the Code pane shows it whatever the view is)
+  if (state.view !== 'canvas' || $('#workspace').dataset.pane === 'code') renderCode();
   sendPreview();
   reflectMode();
 }

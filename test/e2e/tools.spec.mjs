@@ -87,6 +87,26 @@ test('a narrow code pane keeps its Copy button in sight: the split on a laptop, 
   }
 });
 
+test('on a phone the palette and the Problems bring the pane they name, with what is in it now', async ({ designer: page }) => {
+  // Design only on the desk: the class is not built there
+  await page.locator('[data-view="canvas"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press('Control+k');
+  await page.locator('#cmdkInput').fill('show code');
+  await expect(page.locator('.cmdk-item')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#code')).toContainText('CLASS zcl_my_form');
+  // an edit while the class is on screen
+  await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_OTHER'; d.root.aggs.content[0].props.title = { m: 'b', v: 'NOPE' }; }));
+  await expect(page.locator('#code')).toContainText('CLASS zcl_other');
+
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="issues"]').click();
+  await page.locator('.issue.at .itext', { hasText: 'NOPE' }).click();
+  await expect(page.locator('#inspector')).toBeVisible();
+  await expect(page.locator('.prop[data-prop="title"] .val').locator('input, select')).toBeFocused();
+});
+
 test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.locator('#btnAppSettings').click();

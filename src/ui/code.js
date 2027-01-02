@@ -5,6 +5,7 @@ import { $, h, toast, dialog } from './dom.js';
 import { fileName } from '../abap.js';
 import { classSource } from '../clas.js';
 import { toXml } from '../xml.js';
+import { onPhone, showPane } from './phone.js';
 import { diffHunks } from '../diff.js';
 
 
@@ -146,7 +147,8 @@ export async function copyText(text, what) {
       return false;
     }
     setCode(what === 'XML' ? 'xml' : what === 'Changes' ? 'diff' : 'abap');
-    if (state.view === 'canvas') setView('split');
+    if (onPhone()) showPane('code');
+    else if (state.view === 'canvas') setView('split');
     const range = document.createRange();
     range.selectNodeContents($('#code'));
     const sel = getSelection();
