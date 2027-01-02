@@ -1264,6 +1264,8 @@ export function classSource(design) {
   // bound here is not missed in the class
   const changed = changedDeclarations(design);
   if (changed.length) notes.push(`${changed.join(', ')}: the class declares ${changed.length === 1 ? 'it' : 'them'} - the type and the fields changed on the Data tab are not written, change the PUBLIC SECTION by hand`);
+  const left = leftBehind(design);
+  if (left.length) notes.push(`${left.join(', ')}: renamed or removed on the Data tab, but the class still declares ${left.length === 1 ? 'it' : 'them'} and its code uses ${left.length === 1 ? 'it' : 'them'} - change the class's code by hand`);
   // 3. events without a WHEN branch
   const handled = ownEvents(orig);
   const newEvents = collectEvents(design).filter((e) => !handled.has(e));
@@ -1302,6 +1304,22 @@ function changedDeclarations(design) {
   // a constant), added there: as little written as a changed one
   for (const name of design.abap.declared || []) if (!was.has(name.toLowerCase())) was.set(name.toLowerCase(), null);
   return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
+}
+
+// The attributes of the opened class the Data tab has no longer - renamed
+// there, or removed - that the class's own code uses (model_init seeds them,
+// on_event reads them): the export renames nothing in that code, and what it
+// does with the old name no longer reaches the view
+function leftBehind(design) {
+  const { source, chain } = design.abap;
+  const now = new Set(design.attributes.map((a) => a.name.toLowerCase()));
+  const gone = sourceAttributes(source).filter((a) => !now.has(a.name.toLowerCase()));
+  if (!gone.length) return [];
+  const mask = maskCode(source);
+  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const from = impl ? impl.index : 0;
+  const code = `${mask.slice(from, Math.max(from, chain.start))} ${mask.slice(Math.max(from, chain.end))}`;
+  return gone.map((a) => a.name).filter((n) => new RegExp(`(?<![\\w-])${n}(?!\\w)`, 'i').test(code));
 }
 
 // The attributes the editor added under a name the opened class has given to
@@ -1389,6 +1407,7 @@ export function problems(design) {
   }
   if (design.abap && design.abap.source) {
     for (const name of takenNames(design)) issues.push({ level: 'error', text: `Attribute ${name}: the class has something else of that name (a method, a type, an attribute that is not public) - take another name` });
+    for (const name of leftBehind(design)) issues.push({ level: 'warning', text: `${name}: renamed or removed on the Data tab, but the class still declares it and its code uses it - change the class's code by hand` });
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
   }
   for (const { line, length } of longLines(written.source)) {

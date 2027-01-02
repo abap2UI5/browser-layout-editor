@@ -850,6 +850,23 @@ test('a table renamed or added in an opened class declares no type the class has
   assert.ok(!/city/i.test(written.source), 'the declaration stays the class\'s');
 });
 
+test('an attribute renamed or removed that the opened class\'s own code uses is said', () => {
+  const gen = createDesign();
+  gen.attributes = [{ name: 'title', type: 'string', value: 'Hello' }, { name: 'plain', type: 'string', value: '' }];
+  gen.root.aggs.content[0].props.title = { m: 'b', v: 'title' };
+  const src = generateClass(gen);
+  const said = (edit) => {
+    const d = fromClass(src, createDesign());
+    edit(d);
+    const { notes } = classSource(d);
+    return [notes, problems(d).map((p) => p.text)].map((list) => list.filter((t) => /its code uses it/.test(t)).map((t) => t.split(':')[0]));
+  };
+  const rename = (from, to) => (d) => { renameAttribute(d, from, to); d.attributes.find((a) => a.name === from).name = to; };
+  assert.deepEqual(said(() => {}), [[], []]);
+  assert.deepEqual(said(rename('title', 'head')), [['title'], ['title']], 'model_init seeds title');
+  assert.deepEqual(said(rename('plain', 'other')), [[], []], 'nothing in the class uses plain');
+});
+
 test('an attribute under a name the opened class has given away is an error, one under a name it declares is said', () => {
   const src = selfNaming()
     .replace('  PROTECTED SECTION.', '    DATA mo_ref TYPE REF TO object.\n\n  PROTECTED SECTION.\n    DATA: mv_count TYPE i, BEGIN OF ms_head, inner TYPE i, END OF ms_head.\n    METHODS: render IMPORTING iv TYPE i, refresh.');
