@@ -872,8 +872,9 @@ function seedValue(type, operand) {
 }
 
 // The seeds of the attributes: `name = operand.` for a scalar, `name =
-// VALUE #( ( f = v ... ) ... ).` for a table - read from model_init when
-// the class has one, else from the whole implementation
+// VALUE #( ( f = v ... ) ... ).` for a table, or its rows added one by one
+// (APPEND, INSERT ... INTO TABLE) - read from model_init when the class has
+// one, else from the whole implementation
 export function readSeeds(source, attributes) {
   const mask = maskSource(source);
   const name = (appClass(mask) || [])[1];
