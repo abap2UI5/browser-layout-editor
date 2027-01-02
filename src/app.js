@@ -56,10 +56,24 @@ function wireMenu(button, menu) {
   menu.addEventListener('click', () => { if (!onPhone()) button.focus(); }, true);
   menu.addEventListener('click', close);
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) close(); });
-  // Escape closes the menu and gives the focus back to its button
-  const onEscape = (e) => { if (!onPhone() && e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); button.focus(); } };
-  menu.addEventListener('keydown', onEscape);
-  button.addEventListener('keydown', onEscape);
+  // the focus went elsewhere (Tab, a field): the menu does not stay open
+  // behind it - nor when the canvas took the click, which no listener here
+  // hears (the window's blur in Try, a selection in Edit)
+  for (const el of [menu, button]) {
+    el.addEventListener('focusout', (e) => { const to = e.relatedTarget; if (to && to !== button && !menu.contains(to)) close(); });
+  }
+  window.addEventListener('blur', close);
+  on('select', close);
+  // Escape closes the menu and gives the focus back to its button - also
+  // when a click on a disabled entry lost the focus, and is no Escape of
+  // the selection then
+  document.addEventListener('keydown', (e) => {
+    if (onPhone() || e.key !== 'Escape' || menu.hidden || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    button.focus();
+  }, true);
   // the arrow keys walk the entries, as in every menu; Down on the button
   // opens it
   const walk = (e) => {

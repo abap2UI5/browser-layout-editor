@@ -25,6 +25,9 @@ export function closeContextMenu(giveBack = false) {
 // at (x, y) of the editor's page, for control `id` - which joins the
 // selection unless it is in it already
 export function openContextMenu(x, y, id) {
+  // opened anew while it is open (a key and the event of that key on the
+  // canvas): the focus still goes back to where it was before the first
+  const focus = open ? before : document.activeElement;
   closeContextMenu();
   if (!findNode(state.design.root, id) || id === 'root') return;
   if (!selectedIds().includes(id)) select(id);
@@ -61,7 +64,8 @@ export function openContextMenu(x, y, id) {
     h('div', { class: 'ctx-row' }, WRAPPERS.map((w) => edit(w, () => wrapSelection(w)))),
     sep(),
     edit(n > 1 ? `Delete ${n} controls` : 'Delete', () => deleteSelection(), 'Del', 'danger'));
-  before = document.activeElement;
+  // an element the selection above rendered anew is the one there now
+  before = focus && focus.isConnected ? focus : document.activeElement;
   document.body.append(menu);
   open = menu;
   // inside the window, whatever the corner
@@ -71,8 +75,12 @@ export function openContextMenu(x, y, id) {
   const items = () => [...menu.querySelectorAll('button:not(:disabled)')];
   items()[0].focus();
   menu.addEventListener('keydown', (e) => {
+    // the editor's, as everywhere, never the browser's (src/ui/keys.js)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[sk]$/i.test(e.key)) { closeContextMenu(true); return; }
     // the menu has the keys: Delete here is no Delete of the selection
     e.stopPropagation();
+    // Tab leaves the menu, and a menu left is closed
+    if (e.key === 'Tab') { e.preventDefault(); closeContextMenu(true); return; }
     const list = items();
     const i = list.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextMenu(true); return; }
@@ -86,8 +94,10 @@ export function openContextMenu(x, y, id) {
 // at the selected control's row of the outline, or the middle of the canvas
 export function openContextMenuAtSelection() {
   if (state.selected === 'root') return;
-  const row = $(`#layers .lrow[data-id="${CSS.escape(state.selected)}"]`);
-  const r = (row && row.offsetParent ? row : $('#canvasPane')).getBoundingClientRect();
+  const found = $(`#layers .lrow[data-id="${CSS.escape(state.selected)}"]`);
+  // a row of the outline while another tab is open is not on screen
+  const row = found && found.offsetParent ? found : null;
+  const r = (row || $('#canvasPane')).getBoundingClientRect();
   openContextMenu(r.left + Math.min(40, r.width / 2), r.top + (row ? r.height : r.height / 3), state.selected);
 }
 
