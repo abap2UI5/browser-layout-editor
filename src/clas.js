@@ -1306,22 +1306,6 @@ function changedDeclarations(design) {
   return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
 }
 
-// The attributes of the opened class the Data tab has no longer - renamed
-// there, or removed - that the class's own code uses (model_init seeds them,
-// on_event reads them): the export renames nothing in that code, and what it
-// does with the old name no longer reaches the view
-function leftBehind(design) {
-  const { source, chain } = design.abap;
-  const now = new Set(design.attributes.map((a) => a.name.toLowerCase()));
-  const gone = sourceAttributes(source).filter((a) => !now.has(a.name.toLowerCase()));
-  if (!gone.length) return [];
-  const mask = maskCode(source);
-  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
-  const from = impl ? impl.index : 0;
-  const code = `${mask.slice(from, Math.max(from, chain.start))} ${mask.slice(Math.max(from, chain.end))}`;
-  return gone.map((a) => a.name).filter((n) => new RegExp(`(?<![\\w-])${n}(?!\\w)`, 'i').test(code));
-}
-
 // the attributes the PUBLIC SECTION of `source` declares, read once per source
 let sectionOf = { source: null, attributes: [] };
 function sourceAttributes(source) {
@@ -1371,8 +1355,8 @@ export function problems(design) {
     for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
   }
   if (design.abap && design.abap.source) {
-    for (const name of leftBehind(design)) issues.push({ level: 'warning', text: `${name}: renamed or removed on the Data tab, but the class still declares it and its code uses it - change the class's code by hand` });
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
+    for (const name of leftBehind(design)) issues.push({ level: 'warning', text: `${name}: renamed or removed on the Data tab, but the class still declares it and its code uses it - change the class's code by hand` });
   }
   for (const { line, length } of longLines(written.source)) {
     const node = written.nodeIds[line - 1] || undefined;
@@ -1383,6 +1367,22 @@ export function problems(design) {
     issues.push({ level: releaseOf(design) === '702' ? 'error' : 'warning', text: `The view is one ABAP statement of ${length} characters, a system up to ABAP 7.40 takes ${MAX_STATEMENT} - take controls out or shorten their texts to activate the class there` });
   }
   return issues;
+}
+
+// The attributes of the opened class the Data tab has no longer - renamed
+// there, or removed - that the class's own code uses (model_init seeds them,
+// on_event reads them): the export renames nothing in that code, and what it
+// does with the old name no longer reaches the view
+function leftBehind(design) {
+  const { source, chain } = design.abap;
+  const now = new Set(design.attributes.map((a) => a.name.toLowerCase()));
+  const gone = sourceAttributes(source).filter((a) => !now.has(a.name.toLowerCase()));
+  if (!gone.length) return [];
+  const mask = maskCode(source);
+  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const from = impl ? impl.index : 0;
+  const code = `${mask.slice(from, Math.max(from, chain.start))} ${mask.slice(Math.max(from, chain.end))}`;
+  return gone.map((a) => a.name).filter((n) => new RegExp(`(?<![\\w-])${n}(?!\\w)`, 'i').test(code));
 }
 
 // What a system up to 7.40 takes in one statement ("greater than the allowed
