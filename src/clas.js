@@ -253,9 +253,17 @@ export function readViewChain(source) {
   if (first < 0) return { ok: false, why: 'Nothing here builds a view with z2ui5_cl_ui5_view_builder.' };
   if (statements.some((s, i) => i > first && buildsView(s))) return { ok: false, why: 'This class builds more than one view - the editor edits one.' };
 
+  // a statement as a reason names it: its first line of code
+  const said = (s) => {
+    const from = s.start + mask.slice(s.start, s.end).search(/\S/);
+    return source.slice(from, s.end).split('\n')[0].trim().slice(0, 40);
+  };
+  const assign = 'start it with DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ) in the ABAP first.';
+
   const root = { name: '', ns: '', attrs: [], children: [], parent: null };
   const vars = new Map();
-  // how each variable of the chain is declared: inline, or before the chain
+  // how each variable of the chain is declared: inline (`DATA(page)`,
+  // `FINAL(page)`), or before the chain (null)
   const inline = new Map();
   let regionStart = null;
   let regionEnd = null;
@@ -266,16 +274,16 @@ export function readViewChain(source) {
     const st = statements[i];
     const text = mask.slice(st.start, st.end);
     if (i > first && /\bstringify\s*\(/i.test(text)) { stop = i; break; }
-    const m = /^(\s*)((?:DATA\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
+    const m = /^(\s*)((?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
     if (!m) {
-      if (i === first) return { ok: false, why: 'The chain does not start with a plain assignment.' };
+      if (i === first) return { ok: false, why: `The chain does not start with a plain assignment (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
     const target = m[5].toLowerCase();
     const isFactory = target === FACTORY;
     if (!isFactory && !vars.has(target)) {
-      if (i === first) return { ok: false, why: 'The chain does not start with the factory.' };
+      if (i === first) return { ok: false, why: `The chain is part of another statement (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
@@ -311,10 +319,9 @@ export function readViewChain(source) {
       cursor = applied.cursor;
       at = close + 1;
     }
-    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, !!m[3]); }
+    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, m[3] ? `${/^\s*FINAL/i.test(text) ? 'FINAL' : 'DATA'}(${declared})` : null); }
     regionEnd = st.end;
   }
-  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
   // the view goes on after a statement of another kind (an IF around part
   // of it): what comes after is not read, and the export, which writes the
   // view over the statements it read, would leave it calling a variable it
@@ -332,14 +339,31 @@ export function readViewChain(source) {
     const uses = [...vars.keys()].filter((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
     if (/\bstringify\s*\(/i.test(text)) { uses.forEach((v) => rendered.add(v)); continue; }
     const used = uses[0];
-    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${source.slice(statements[stop].start, statements[stop].end).trim().split('\n')[0].slice(0, 40)}) - the editor reads a chain without branches.` };
+    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${said(statements[stop])}) - the editor reads a chain without branches.` };
+    // handed to something else - `add_table( page )`, `lo_box = page` -, which
+    // builds on the view where this does not see it
+    const handed = [...vars.keys()].find((v) => new RegExp(`[(=]\\s*${v}\\s*[.,)\\s](?!\\s*=(?!=))`, 'i').test(text));
+    if (handed) return { ok: false, why: `The view is built on elsewhere (${handed} in ${said(statements[i])}) - the editor reads a chain that is complete in one place.` };
+  }
+  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
+  // a variable that outlives the method - an attribute of the class - another
+  // method may build on
+  const before = mask.slice(0, regionStart);
+  const local = before.split(/\bMETHOD\b/i).pop();
+  const outside = `${before}\n${mask.slice(regionEnd)}`;
+  for (const [v, how] of inline) {
+    if (how || new RegExp(`\\b${v}\\s+TYPE\\b`, 'i').test(local)) continue;
+    if (new RegExp(`(^|[^\\w>-]|\\bme->)${v}\\s*->\\s*(ele|tag|a|end)\\s*\\(`, 'i').test(outside)) {
+      return { ok: false, why: `The view is built on elsewhere (${v}->, an attribute of the class) - the editor reads a chain that is complete in one place.` };
+    }
   }
   const named = variable || 'view';
   const others = [...rendered].filter((v) => v !== named);
   if (others.length > 1 || (others.length && rendered.has(named))) {
     return { ok: false, why: `The view is rendered from more than one variable (${[...rendered].join(', ')}) - the editor writes the chain as one statement, which declares one.` };
   }
-  const head = others.length ? (inline.get(others[0]) ? `DATA(${others[0]})` : others[0]) : undefined;
+  const from = others[0] || named;
+  const head = others.length || /^FINAL/.test(inline.get(from)) ? inline.get(from) || from : undefined;
   return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: named, ...(head ? { head } : {}) };
 }
 
@@ -412,6 +436,7 @@ function apply(cursor, method, args) {
     if (!cursor.parent) return { ok: false, why: 'The chain ascends past its own root.' };
     return { ok: true, cursor: cursor.parent };
   }
+  if (method === 'stringify') return { ok: false, why: 'The chain is rendered in the statement that builds it - assign it to a variable and call view->stringify( ) in a statement of its own first.' };
   return { ok: false, why: `${method}( ) is not one of the builder's calls.` };
 }
 

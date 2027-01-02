@@ -291,6 +291,36 @@ test('a view built on after an IF is refused, not half imported', () => {
   assert.throws(() => fromClass(src, createDesign()), /page->/);
 });
 
+test('a view another method builds on is refused, not opened without that part', () => {
+  const open = (main, more) => fromClass(appClass('', main, more), createDesign());
+  // handed to a helper: what the helper adds was not said, and `page` was gone from the class written back
+  for (const call of ['add_table( page ).', 'add_table( io_view = page mode = 1 ).', 'DATA(lo_box) = page.']) {
+    assert.throws(() => open(`${viewHead}
+    DATA(page) = view->ele( \`Page\` ).
+    ${call}
+    client->view_display( view->stringify( ) ).`), /built on elsewhere \(page in /, call);
+  }
+  // held in an attribute of the class
+  const attribute = viewHead.replace('DATA(view)', 'mo_view');
+  const show = '\n    add_table( ).\n    client->view_display( mo_view->stringify( ) ).';
+  for (const ref of ['mo_view', 'me->mo_view']) {
+    assert.throws(() => open(attribute + show, `  METHOD add_table.\n    ${ref}->tag( \`Table\` ).\n  ENDMETHOD.`), /built on elsewhere \(mo_view->/);
+  }
+  // another method's own variable of that name is not this one, a parameter of that name neither
+  assert.doesNotThrow(() => open(`${viewHead}\n    log( view = name ).\n    client->view_display( view->stringify( ) ).`, '  METHOD other.\n    view->tag( `X` ).\n  ENDMETHOD.'));
+  assert.doesNotThrow(() => open(attribute + show));
+});
+
+test('FINAL( ) declares the variable of a chain as DATA( ) does, and stays', () => {
+  const src = appClass('', `${viewHead.replace('DATA(view)', 'FINAL(view)')}
+    FINAL(page) = view->ele( \`Page\` ).
+    page->tag( \`Text\` ).
+    client->view_display( page->stringify( ) ).`);
+  assert.match(generateClassSource(fromClass(src, createDesign())), /^ {4}FINAL\(page\) = z2ui5_cl_ui5_view_builder=>factory\($/m);
+  const own = src.replace('page->stringify', 'view->stringify');
+  assert.match(generateClassSource(fromClass(own, createDesign())), /^ {4}FINAL\(view\) = z2ui5_cl_ui5_view_builder=>factory\($/m);
+});
+
 test('a new event goes into the CASE of the events, not into one nested in a branch, and WHEN A OR B handles both', () => {
   const onEvent = `  METHOD on_event.
     CASE client->get_event( ).
@@ -350,6 +380,11 @@ test('what cannot be read is refused with a reason', () => {
   assert.throws(() => fromClass(two + two, createDesign()), /more than one view/);
   assert.throws(() => fromClass(two.replace('tag( `Page`', 'tag( lv_name'), createDesign()), /not a literal/);
   assert.throws(() => fromClass(two.replace("ele( n = `View` ns = `mvc`", "ele( n = `FragmentDefinition` ns = `core`"), createDesign()), /not an mvc:View/);
+  // the reason names what stands in the way, in the words of the class
+  const why = (main) => readViewChain(`METHOD x. ${main} ENDMETHOD.`).why;
+  assert.match(why('client->view_display( z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->stringify( ) ).'), /part of another statement \(client->view_display\(/);
+  assert.match(why('DATA(xml) = z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->stringify( ).'), /rendered in the statement that builds it/);
+  assert.match(why('DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).\n" the title\nDATA(title) = `x`.\nview->ele( `View` ).'), /view-> after DATA\(title\) = `x`\./);
   const chain = readViewChain('METHOD x. DATA(v) = z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->foo( ). ENDMETHOD.');
   assert.equal(chain.ok, false);
   assert.match(chain.why, /foo/);
