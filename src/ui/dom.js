@@ -23,6 +23,16 @@ export function h(tag, attrs, ...children) {
   return el;
 }
 
+// the buttons of a switch (Design | Split | Code, Edit | Try, …): the one
+// that holds, to the eye and to a screen reader
+export function press(buttons, isOn) {
+  for (const b of document.querySelectorAll(buttons)) {
+    const on = isOn(b);
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+}
+
 export function options(values, selected, labels = {}) {
   return values.map((v) => h('option', { value: v, selected: v === selected ? 'selected' : null, text: labels[v] ?? v }));
 }
@@ -33,6 +43,20 @@ export function options(values, selected, labels = {}) {
 export const composing = (e) => !!e.isComposing || e.keyCode === 229;
 
 let toastTimer = null;
+let toastEl = null;
+
+// The toast's element, where it can be seen: an open dialog lies over
+// everything else of the page and makes it inert, so what goes wrong in a
+// dialog is said inside it - and goes back to the page with its end.
+function toastBox() {
+  const t = toastEl ||= $('#toast');
+  const dlg = document.querySelector('dialog[open]');
+  if (dlg && t.parentNode !== dlg) {
+    dlg.append(t);
+    dlg.addEventListener('close', () => { if (t.parentNode !== document.body) document.body.append(t); }, { once: true });
+  }
+  return t;
+}
 
 // The bar's status line (index.html, #statusText): what was last done, in
 // one muted line - the place every abap2UI5 tool says it. A toast is the
@@ -47,7 +71,7 @@ export function setStatus(text) {
 // `action`: { label, run } - a button in the toast, which then stays
 // longer
 export function toast(text, action) {
-  const t = $('#toast');
+  const t = toastBox();
   setStatus(text);
   t.replaceChildren(text);
   t.classList.remove('error');
@@ -61,7 +85,7 @@ export function toast(text, action) {
 // what went wrong stays until it is read: closed by its button, or
 // replaced by the next message
 export function toastError(text) {
-  const t = $('#toast');
+  const t = toastBox();
   setStatus(text);
   t.replaceChildren(h('span', { text }), h('button', { class: 'toast-close', 'aria-label': 'Close', title: 'Close', onclick: () => t.classList.remove('show') }, '✕'));
   t.classList.add('show', 'error');

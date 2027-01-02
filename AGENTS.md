@@ -175,8 +175,9 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
   `setStatus( )` in `src/ui/dom.js`): every toast lands there too, and the
   problems are a link to their list. Never a second place that says what
   happened.
-- Below 820px one pane at a time behind the pills *Controls | Design |
-  Code | Props* (`src/ui/phone.js`, `.workspace[data-pane]`); the bar
+- Below 820px, and on a phone held sideways (`PHONE` in `src/ui/phone.js`,
+  the same query in `styles.css`), one pane at a time behind the pills
+  *Controls | Design | Code | Props* (`.workspace[data-pane]`); the bar
   drops the word "abap2UI5" there, as the other tools do, and its menus
   and fields open in one sheet (`phoneSheet( )`) - the same elements,
   moved there and back, never copies.

@@ -1,10 +1,11 @@
 // The code pane: the class or the XML view, highlighted, each line linked
 // to the design node that writes it; and the layout / code switches.
 import { state, savePrefs } from './store.js';
-import { $, h, toast, dialog } from './dom.js';
+import { $, h, toast, dialog, press } from './dom.js';
 import { fileName } from '../abap.js';
 import { classSource } from '../clas.js';
 import { toXml } from '../xml.js';
+import { onPhone, showPane } from './phone.js';
 import { diffHunks } from '../diff.js';
 
 
@@ -111,7 +112,7 @@ export function highlightCode(scroll) {
 
 export function setCode(code) {
   state.code = code;
-  for (const b of document.querySelectorAll('[data-code]')) b.classList.toggle('active', b.dataset.code === code);
+  press('[data-code]', (b) => b.dataset.code === code);
   renderCode();
 }
 
@@ -119,7 +120,7 @@ export function setView(view) {
   state.view = view;
   state.prefs.view = view;
   savePrefs();
-  for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('active', b.dataset.view === view);
+  press('[data-view]', (b) => b.dataset.view === view);
   $('#stageBody').className = `stage-body view-${view}`;
   // the class is not built while it is hidden - it is now
   if (view !== 'canvas') renderCode();
@@ -146,7 +147,8 @@ export async function copyText(text, what) {
       return false;
     }
     setCode(what === 'XML' ? 'xml' : what === 'Changes' ? 'diff' : 'abap');
-    if (state.view === 'canvas') setView('split');
+    if (onPhone()) showPane('code');
+    else if (state.view === 'canvas') setView('split');
     const range = document.createRange();
     range.selectNodeContents($('#code'));
     const sel = getSelection();
