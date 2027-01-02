@@ -626,6 +626,19 @@ test('several nodes move together, in the order of the view, before the node at 
   assert.equal(moveNodes(d, [box.id, b.id], box.id, 'items', null), null);
 });
 
+test('several nodes of one list change places there, also where the catalogue would not put them', async () => {
+  const { moveNodes } = await import('../src/model.js');
+  const d = createDesign();
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  // as an import brings it: items of a library the catalogue does not know
+  list.aggs.items = ['a', 'b', 'c'].map((t) => ({ ...createNode('Text', { props: { text: t } }), type: 'my:Item' }));
+  const [a, b, c] = list.aggs.items;
+  moveNodes(d, [a.id, b.id], list.id, 'items', null);
+  assert.deepEqual(list.aggs.items, [c, a, b]);
+  assert.throws(() => moveNodes(d, [page(d).aggs.content[0].id], list.id, 'items', null));
+});
+
 test('"Build a template" is offered only where it replaces nothing built by hand and has a table to build from', () => {
   const d = createDesign();
   d.attributes = [table('t_items', ['TITLE'], [])];

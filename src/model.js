@@ -423,7 +423,10 @@ export function moveNodes(design, ids, parentId, agg, index) {
   const at = target.indexOf(marker);
   target.splice(at, 1);
   for (const [i, x] of list.entries()) {
-    if (!aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
+    // what sits in this list already stays in it, as when it moves alone: an
+    // import may hold what the catalogue would not put there
+    const stays = x.parent === p.node && x.agg === agg;
+    if (!stays && !aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
     target.splice(at + i, 0, x.node);
   }
   return list[list.length - 1].node.id;

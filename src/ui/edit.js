@@ -2,14 +2,14 @@
 // at the selection or at a drop, moving by drop, and the clipboard.
 import {
   createNode, clone, walk, findNode, newId, aggAccepts, insertNode, dropTarget, removeNode, moveNode, bindableAggs, bindListToTable,
-  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode, checkStatic,
+  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode, checkStatic, typeName,
 } from '../model.js';
 import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
 import { state, commit, ancestors, selectedIds, selectMany, savePrefs } from './store.js';
 import { toast, displayType } from './dom.js';
 import { editsSelection } from './actions.js';
-import { describeControl } from './preview.js';
+import { describeControl, propertyDefaults } from './preview.js';
 import { renderInsert } from './insert.js';
 
 // the controls inserted last, first in the Controls panel
@@ -63,7 +63,8 @@ export function newTableAttribute(d, tree = false) {
   const base = tree ? 't_nodes' : 't_items';
   let i = 1;
   let name = base;
-  while (d.attributes.some((a) => a.name === name)) name = `${base}${++i}`;
+  // free is a name whose row type is free, too: items and t_items share one
+  while (d.attributes.some((a) => a.name === name || (a.type === 'table' && typeName(a) === typeName({ name })))) name = `${base}${++i}`;
   d.attributes.push(tree
     ? {
       name, type: 'table',
@@ -188,7 +189,14 @@ export function newAttributeFor(d, nodeId, p, def) {
   while (d.attributes.some((a) => a.name === name) || checkAttributeName(name)) name = `${base}${++i}`;
   const cur = n.props[p];
   const type = attrTypeFor(def);
-  d.attributes.push({ name, type, value: cur && cur.m === 's' ? (type === 'bool' ? String(cur.v) === 'true' : cur.v) : type === 'bool' ? false : '' });
+  let value = type === 'bool' ? false : '';
+  if (cur && cur.m === 's') value = type === 'bool' ? String(cur.v) === 'true' : cur.v;
+  // UI5 fails the view on an empty enumeration: its default, or a value it has
+  else if (def && def.type === 'enum' && def.values) {
+    const dflt = (propertyDefaults(n.type) || {})[p];
+    value = def.values.includes(dflt) ? dflt : def.values[0];
+  }
+  d.attributes.push({ name, type, value });
   n.props[p] = { m: 'b', v: name };
   return name;
 }

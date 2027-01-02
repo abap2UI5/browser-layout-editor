@@ -21,7 +21,8 @@ const stored = new Map();
 globalThis.localStorage ??= { getItem: (k) => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => { stored.set(k, String(v)); }, removeItem: (k) => { stored.delete(k); } };
 
 const { state, select } = await import('../src/ui/store.js');
-const { walk, findNode, createDesign, createNode } = await import('../src/model.js');
+const { walk, findNode, createDesign, createNode, validate } = await import('../src/model.js');
+const { getControl } = await import('../src/catalog.js');
 const { STARTERS } = await import('../src/starters.js');
 const actions = await import('../src/ui/actions.js');
 const { TRY_HINT, tryMode, editsSelection, deleteSelection, duplicateSelection, moveSelection, wrapSelection } = actions;
@@ -133,6 +134,14 @@ test('a control dragged to where nothing takes it says so', async () => {
   assert.equal(status.textContent, 'It cannot go there');
 });
 
+test('a new table attribute does not share its row type with one that is there', async () => {
+  const { newTableAttribute } = await import('../src/ui/edit.js');
+  pageWith();
+  state.design.attributes = [{ name: 'items', type: 'table', fields: [{ name: 'A', type: 'string' }], rows: [] }];
+  assert.equal(newTableAttribute(state.design), 't_items2');
+  assert.deepEqual(validate(state.design).filter((i) => i.level === 'error'), []);
+});
+
 test('a new attribute takes the value of its property, and a name whatever the control is called', async () => {
   const { newAttributeFor } = await import('../src/ui/edit.js');
   const box = createNode('CheckBox');
@@ -143,6 +152,11 @@ test('a new attribute takes the value of its property, and a name whatever the c
   assert.equal(newAttributeFor(state.design, own.id, 'text', { type: 'string' }), 'inner_text');
   assert.equal(newAttributeFor(state.design, box.id, 'selected', { type: 'boolean' }), 'check_box_selected');
   assert.equal(state.design.attributes[1].value, true);
+  // an enumeration never starts empty: UI5 fails the view on that
+  const button = createNode('Button');
+  state.design.root.aggs.content[0].aggs.content.push(button);
+  newAttributeFor(state.design, button.id, 'type', getControl('Button').props.type);
+  assert.deepEqual(validate(state.design).filter((i) => i.node === button.id && i.level === 'error'), []);
 });
 
 // Try changes no design at all (changesDesign( ) in src/ui/store.js): the
