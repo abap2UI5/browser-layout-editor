@@ -1252,7 +1252,7 @@ function jsValue(type, v) {
     const hms = t ? [t[1], t[2], t[3] || '00'].join(':') : '';
     return hms === '00:00:00' ? '' : hms;
   }
-  // the control characters XML forbids: abap2UI5 drops them, the class
+  // the characters XML forbids (XML_FORBIDDEN of src/xml.js): the class
   // does not write them
-  return v == null ? '' : String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  return v == null ? '' : String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\p{Cs}]/gu, '');
 }
