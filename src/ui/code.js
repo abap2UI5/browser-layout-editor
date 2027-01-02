@@ -12,10 +12,12 @@ const ABAP_KW = /\b(CLASS|DEFINITION|PUBLIC|PROTECTED|PRIVATE|SECTION|INTERFACES
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function highlightAbapLine(line) {
+// a comment at the end of a line too: its words are no keywords, and the
+// quote of a "don't" in it opens no text
+export function highlightAbapLine(line) {
   if (/^\s*"/.test(line) || /^\*/.test(line)) return `<span class="cmt">${esc(line)}</span>`;
-  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\|)/);
-  return parts.map((p, i) => (i % 2 ? `<span class="str">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
+  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\||".*$)/);
+  return parts.map((p, i) => (i % 2 ? `<span class="${p[0] === '"' ? 'cmt' : 'str'}">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
 }
 
 // one pass: a second replace would find `="tag"` in the span the first

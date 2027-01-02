@@ -223,6 +223,7 @@ export function openClassFromUrl(params) {
   } catch (err) {
     toast(err.message);
   }
+  if (!url && params.get('class') && !params.get('repo')) toastError(`The link names the class ${params.get('class')}, but not where it is: &repo=<owner/repo> is missing.`);
   if (!url) return;
   for (const k of ['src', 'class', 'repo', 'ref', 'path']) params.delete(k);
   const q = params.toString();

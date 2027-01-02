@@ -215,6 +215,9 @@ test('a design that came by link gets no hint strip', async ({ page }) => {
     await expect(page2.locator('#dlgTitle'), address.slice(0, 20)).toContainText('Opened');
     await expect(page2.locator('#first-steps'), address.slice(0, 20)).toHaveCount(0);
   }
+  // a link that names a class and not where it is says what is missing
+  await page2.goto('/index.html?class=ZCL_X');
+  await expect(page2.locator('#toast')).toContainText('repo=');
 });
 
 test('the UI5 of the preview: the releases every tool offers, any version, a URL or latest', async ({ designer: page }) => {

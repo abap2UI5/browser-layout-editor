@@ -190,8 +190,8 @@ export async function designToLink(d) {
 // tell the user, never with the browser's own "Failed to fetch"
 export const DAMAGED_LINK = 'The link is damaged: it was cut off or changed on its way, and holds no design. Ask for the link again.';
 // three kilobytes of a link hold a hundred thousand controls. The design of
-// a link is stored and rendered at every start: one the browser does not
-// get done with would lock the user out of the editor for good
+// a link is stored before it is shown, and rendered at every start: one that
+// takes the browser half a minute takes it every time from then on
 const MAX_LINKED_CONTROLS = 10_000;
 export async function designFromLink(hash) {
   if (!/^#d=/.test(hash || '')) return null;

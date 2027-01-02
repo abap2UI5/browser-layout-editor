@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location ??= new URL('http://127.0.0.1:8080/index.html');
-const { highlightXmlLine } = await import('../src/ui/code.js');
+const { highlightXmlLine, highlightAbapLine } = await import('../src/ui/code.js');
 const { canvasLayout } = await import('../src/ui/device.js');
 const { toXml } = await import('../src/xml.js');
 const { STARTERS } = await import('../src/starters.js');
@@ -28,6 +28,13 @@ test('every starter\'s view reads in the XML tab as toXml( ) wrote it', () => {
   for (const s of STARTERS) {
     for (const line of toXml(s.make()).split('\n')) assert.equal(text(highlightXmlLine(line)), line, `${s.id}: ${line}`);
   }
+});
+
+test('a comment at the end of a line of the class is a comment, its words and quotes too', () => {
+  assert.equal(highlightAbapLine(`    x = 'a "b"'. " don't CASE <this>`),
+    `    x = <span class="str">'a "b"'</span>. <span class="cmt">" don't CASE &lt;this&gt;</span>`);
+  assert.equal(highlightAbapLine('    v = `"` DATA y.'), '    v = <span class="str">`"`</span> <span class="kw">DATA</span> y.');
+  assert.equal(highlightAbapLine('" METHOD'), '<span class="cmt">" METHOD</span>');
 });
 
 test('the canvas has the device\'s width and is scaled into the pane', () => {
