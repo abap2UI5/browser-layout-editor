@@ -230,8 +230,12 @@ export function fromXml(src, base, options = {}) {
     }
   }
   for (const ch of doc.children) {
-    const node = convert(ch, scope0, null);
-    if (node) design.root.aggs.content.push(node);
+    // <mvc:content>, the View's one aggregation the design has, written
+    // with its tag: its children are the View's
+    const scope = nsScope(scope0, ch);
+    const [ns, local] = qname(ch.name, scope);
+    const inContent = ns === 'mvc' && local === 'content';
+    for (const el of inContent ? ch.children : [ch]) design.root.aggs.content.push(convert(el, inContent ? scope : scope0, null));
   }
   lastReport = report;
   return design;

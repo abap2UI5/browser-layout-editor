@@ -145,6 +145,12 @@ test('a namespace declared as the default gets a prefix the view can declare', (
   assert.equal(toXml(fromXml(xml, base())), xml, 'and the export reads back');
 });
 
+test('the content tag of the View is no control', () => {
+  const d = fromXml('<View xmlns="sap.ui.core.mvc" xmlns:m="sap.m"><content><m:Page title="a"/></content></View>', base());
+  assert.equal(first(d).type, 'Page');
+  assert.deepEqual(importReport().unknown, []);
+});
+
 test('what the View itself carries and the editor has no place for is said, and a text that starts with a dot is text', () => {
   const d = fromXml('<mvc:View controllerName="my.app.Main" class="sapUiSizeCompact" displayBlock="true" height="100%" xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page><Text text=".NET developer"/><Button text="Go" press=".onGo"/><Shell title=".onTitle"/></Page></mvc:View>', base());
   const [text] = first(d).aggs.content;
