@@ -379,8 +379,9 @@ export function importReport() {
 }
 
 function isBinding(v) {
-  // a brace that is not escaped
-  return /(^|[^\\])\{/.test(v);
+  // a brace that is not escaped - a backslash before it may itself be one
+  // that is: C:\\{/NAME} is C:\ and a binding
+  return v.replace(/\\[\\{}]/g, '').includes('{');
 }
 
 function unescapeBindingLiteral(s) {

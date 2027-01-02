@@ -36,6 +36,14 @@ test('the columns of a grid table hold the templates of its rows: {FIELD} there 
   assert.equal(importReport().expressions, 0);
 });
 
+test('a brace after an escaped backslash is a binding, an escaped brace is text', () => {
+  const d = fromXml(VIEW(String.raw`<Page><Text text="C:\\{/NAME}"/><Text text="C:\\\{x\}"/></Page>`), base());
+  const [bound, text] = first(d).aggs.content;
+  assert.deepEqual(bound.props.text, { m: 'x', v: String.raw`C:\\{/NAME}` });
+  assert.deepEqual(text.props.text, { m: 's', v: String.raw`C:\{x}` });
+  assert.ok(toXml(d).includes(String.raw`<Text text="C:\\{/NAME}"/>`) && toXml(d).includes(String.raw`<Text text="C:\\\{x\}"/>`), toXml(d));
+});
+
 test('a binding that names no attribute is reported, a table where a scalar is expected too', () => {
   const d = fromXml(VIEW(`<Page><Input value="{/CITY}"/><Input value="{/T_ROWS}"/><List items="{/NAME}"/><List items="{/T_OTHER}"/></Page>`), base());
   const inputs = first(d).aggs.content;
