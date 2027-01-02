@@ -67,6 +67,27 @@ test('a check with a fix: one click creates the attribute a binding names', asyn
   expect(await abapOf(page)).toMatch(/DATA customer_city +TYPE string\./);
 });
 
+test('the Problems go by the keys: Enter on a line goes to its control, a fix keeps the focus in the list', async ({ designer: page }) => {
+  const input = await page.evaluate(() => {
+    const { commit, state } = window.designer;
+    commit((d) => {
+      const content = d.root.aggs.content[0].aggs.content;
+      for (const id of ['nin1', 'nin2']) content.push({ id, type: 'Input', props: { value: { m: 'b', v: `missing_${id}` } }, events: {}, aggs: {} });
+    });
+    return state.design.root.aggs.content[0].aggs.content.at(-1).id;
+  });
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  const line = page.locator('#issuesPanel .issue', { hasText: 'missing_nin2' });
+  await line.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => selected(page)).toBe(input);
+  const fixes = page.locator('#issuesPanel .fix', { hasText: 'Create missing_' });
+  await fixes.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(fixes).toHaveCount(1);
+  await expect(fixes.first()).toBeFocused();
+});
+
 test('an export with errors asks in the editor, and can show the problems instead', async ({ designer: page }) => {
   await page.evaluate(() => window.designer.commit((d) => { d.className = '1BAD'; }));
   await page.locator('#btnExport').click();

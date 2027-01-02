@@ -368,20 +368,28 @@ export function renderIssues() {
   // the list itself only while the tab is open
   if (state.panel !== 'issues') return issues;
   const box = $('#issuesPanel');
+  const focus = rememberFocus(box);
   box.replaceChildren();
   if (!issues.length) box.append(h('div', { class: 'empty', text: 'All clear - the class is ready to export.' }));
-  for (const i of issues) {
+  issues.forEach((i, n) => {
+    const go = () => {
+      if (!i.node) return;
+      select(i.node);
+      // the property the line is about, in view and focused
+      if (i.prop) focusProp(i.prop);
+    };
     box.append(h('div', {
       class: `issue ${i.level}${i.node ? ' at' : ''}`,
-      onclick: () => {
-        if (!i.node) return;
-        select(i.node);
-        // the property the line is about, in view and focused
-        if (i.prop) focusProp(i.prop);
-      },
+      // a line that leads to a control does so by the keys too
+      tabindex: i.node ? '0' : null,
+      'data-focus': `i${n}`,
+      onclick: go,
+      onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); go(); } },
     },
     h('span', { class: 'lvl', text: i.level === 'error' ? '✕' : i.level === 'warning' ? '!' : 'i' }), h('span', { class: 'itext', text: i.text }),
-    i.fix ? h('button', { class: 'fix', onclick: (e) => { e.stopPropagation(); applyFix(i.fix); } }, i.fix.label) : null));
-  }
+    i.fix ? h('button', { class: 'fix', 'data-focus': `i${n}-fix`, onclick: (e) => { e.stopPropagation(); applyFix(i.fix); } }, i.fix.label) : null));
+  });
+  // a fixed problem leaves the list: the keys go on with the one in its place
+  restoreFocus(box, focus);
   return issues;
 }
