@@ -11,9 +11,34 @@ import { $, h, options, toast, choose, dialog, rememberFocus, restoreFocus } fro
 import { newTableAttribute, newAttributeFor } from './edit.js';
 import { focusProp } from './inspector.js';
 
+// A name is taken when its field is left - which a press on the next control
+// does: the panel drawn anew in the middle of that press would take the
+// control from under the pointer, and the click would be lost. So it waits
+// for the end of the press - for a select, whose open list swallows that,
+// for its choice or the next key
+let pressed = null;
+let waiting = false;
+if (typeof document !== 'undefined') {
+  const settle = (e) => {
+    // the change of the field that is left comes in the middle of the press
+    if (e.type === 'change' && e.target !== pressed) return;
+    if (e.type === 'pointerup' && pressed && pressed.tagName === 'SELECT') return;
+    pressed = e.type === 'pointerdown' ? e.target : null;
+    // after the click that follows the pointerup
+    if (!pressed && waiting) setTimeout(() => { if (waiting && state.panel === 'data') renderData(); });
+  };
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'change', 'keydown']) document.addEventListener(type, settle, true);
+}
+
+// Where the focus goes with the next rendering, when that is not where it
+// is: the keys (data-focus) to try, in their order
+let focusNext = null;
+const focusOn = (...keys) => { focusNext = keys; };
 
 export function renderData() {
   const box = $('#dataPanel');
+  waiting = !!(pressed && box.contains(pressed));
+  if (waiting) return;
   const focus = rememberFocus(box);
   box.replaceChildren();
   const d = state.design;
@@ -22,9 +47,11 @@ export function renderData() {
   box.append(h('p', { class: 'hint', text: `Public attributes of the class, bound with client->_bind( ). ${opened ? 'The values show on the canvas; the opened class seeds its own in model_init, which the export leaves as it is.' : 'The values seed model_init and the canvas.'}` }));
   d.attributes.forEach((a, idx) => box.append(attrCard(a, idx)));
   box.append(h('div', { class: 'add-row' },
-    h('button', { onclick: () => addAttribute('string') }, '+ Attribute'),
-    h('button', { onclick: () => addAttribute('table') }, '+ Table')));
-  restoreFocus(box, focus);
+    h('button', { 'data-focus': 'add', onclick: () => addAttribute('string') }, '+ Attribute'),
+    h('button', { 'data-focus': 'add-table', onclick: () => addAttribute('table') }, '+ Table')));
+  const next = (focusNext || []).map((key) => box.querySelector(`[data-focus="${CSS.escape(key)}"]`)).find((el) => el && !el.disabled);
+  focusNext = null;
+  if (next) next.focus(); else restoreFocus(box, focus);
 }
 
 function addAttribute(type) {
@@ -54,56 +81,65 @@ function attrCard(a, idx) {
       const v = e.target.value.trim().toLowerCase();
       const err = checkAttributeName(v) || (d.attributes.some((x, j) => j !== idx && x.name === v) ? 'Name is taken' : null);
       if (err) { e.target.classList.add('invalid'); toast(err); return; }
+      // the name as it is taken: the same name again renders nothing
+      e.target.value = v;
+      e.target.classList.remove('invalid');
       commit((dd) => { renameAttribute(dd, dd.attributes[idx].name, v); dd.attributes[idx].name = v; });
     },
   });
   const typeSel = h('select', {
     'aria-label': 'Attribute type',
+    'data-focus': `a${idx}-type`,
     onchange: (e) => commit((dd) => {
       const at = dd.attributes[idx];
       at.type = e.target.value;
-      if (at.type === 'table') { at.fields = at.fields && at.fields.length ? at.fields : [{ name: 'TEXT', type: 'string' }]; at.rows = at.rows || []; delete at.value; } else { at.value = ''; delete at.fields; delete at.rows; }
+      if (at.type === 'table') { at.fields = at.fields && at.fields.length ? at.fields : [{ name: 'TEXT', type: 'string' }]; at.rows = at.rows || []; delete at.value; } else { at.value = valueAs(at.type, at.value); delete at.fields; delete at.rows; }
     }),
   }, options(ATTRIBUTE_TYPES, a.type));
   const del = h('button', {
     class: 'icon danger',
     title: uses ? `Delete - ${uses} binding(s) use it` : 'Delete',
     'aria-label': 'Delete attribute',
+    'data-focus': `a${idx}-del`,
     onclick: async () => {
       if (uses && !await choose(`Delete ${a.name}?`, `${a.name} is bound ${uses} time(s). The bindings stay and show up under Problems.`, [
         { text: 'Cancel', value: false }, { text: 'Delete', value: true, primary: true },
       ])) return;
+      focusOn(`a${idx}-del`, `a${idx - 1}-del`, 'add');
       commit((dd) => { dd.attributes.splice(idx, 1); });
     },
   }, '✕');
   // the order of the attributes is the order of their declarations
   const last = d.attributes.length - 1;
   const card = h('div', { class: 'attr' }, h('div', { class: 'attr-head' }, nameIn, typeSel,
-    moveButtons('attribute', idx, last, (delta) => commit((dd) => { moveItem(dd.attributes, idx, delta); })), del));
+    moveButtons('attribute', idx, last, (delta) => commit((dd) => { moveItem(dd.attributes, idx, delta); }), (i) => `a${i}`), del));
   if (uses) card.append(h('div', { class: 'uses', text: `bound ${uses}×` }));
   if (a.type !== 'table') {
     card.append(h('div', { class: 'avalue' }, h('span', { class: 'hint', style: 'margin:0', text: 'Value' }), scalarInput(a.type, a.value, (v) => upd((at) => { at.value = v; }, `a${idx}-v`), `a${idx}-v`)));
   } else {
-    // `fieldPath`: the names of the table fields down to this list of
-    // fields - the fields of a table field are edited under it
-    const fieldsAt = (at, fieldPath) => fieldPath.reduce((fields, name) => fields.find((f) => f.name === name).fields, at.fields);
-    const fieldsEditor = (fieldList, fieldPath) => {
-      const key = `a${idx}-${fieldPath.join('.')}`;
+    // `fieldPath`: the table fields down to this list of fields - the
+    // fields of a table field are edited under it. The fields themselves,
+    // not their names: a name can change between a rendering and a click
+    const fieldsAt = (at, fieldPath) => fieldPath.reduce((fields, { name }) => fields.find((f) => f.name === name).fields, at.fields);
+    const fieldsEditor = (fieldList, fieldPath, key) => {
       const box = h('div', { class: fieldPath.length ? 'subfields' : 'fields' },
         fieldPath.length ? null : h('div', { class: 'hint', style: 'margin:0 0 4px', text: 'Fields - a field of type table has fields of its own (the nodes of a tree, a list in a list)' }));
       fieldList.forEach((f, fi) => {
         box.append(h('div', { class: 'frow' },
           h('input', {
-            value: f.name, spellcheck: 'false', 'aria-label': 'Field name', 'data-focus': `${key}-f${fi}`,
+            value: f.name, spellcheck: 'false', 'aria-label': 'Field name', 'data-focus': `${key}-f${fi}-name`,
             onchange: (e) => {
               const v = e.target.value.trim().toUpperCase();
               const err = checkFieldName(v) || (fieldList.some((x, j) => j !== fi && x.name === v) ? 'Name is taken' : null);
               if (err) { e.target.classList.add('invalid'); toast(err); return; }
-              commit((dd) => renameField(dd, idx, fieldPath, fi, v));
+              e.target.value = v;
+              e.target.classList.remove('invalid');
+              commit((dd) => renameField(dd, idx, fieldPath.map((x) => x.name), fi, v));
             },
           }),
           h('select', {
             'aria-label': 'Field type',
+            'data-focus': `${key}-f${fi}-type`,
             onchange: (e) => commit((dd) => {
               const fld = fieldsAt(dd.attributes[idx], fieldPath)[fi];
               const was = fld.type;
@@ -112,22 +148,25 @@ function attrCard(a, idx) {
               // the sample rows follow: a table field holds rows, a scalar
               // field a value - a value left of the other kind would reach
               // the class and the canvas as it is
-              if ((was === 'table') !== (fld.type === 'table')) {
-                for (const r of rowsOfLevel(dd.attributes[idx].rows, fieldPath)) {
-                  if (fld.type === 'table') r[fld.name] = []; else delete r[fld.name];
-                }
+              for (const r of rowsOfLevel(dd.attributes[idx].rows, fieldPath)) {
+                if (fld.type === 'table') { if (was !== 'table') r[fld.name] = []; } else if (was === 'table') delete r[fld.name];
+                else if (fld.name in r) r[fld.name] = valueAs(fld.type, r[fld.name]);
               }
             }),
           }, options(ATTRIBUTE_TYPES, f.type)),
-          moveButtons('field', fi, fieldList.length - 1, (delta) => commit((dd) => { moveItem(fieldsAt(dd.attributes[idx], fieldPath), fi, delta); })),
-          h('button', { class: 'icon danger', 'aria-label': 'Delete field', title: 'Delete field', onclick: () => commit((dd) => {
-            // with its values: a field of that name added later starts empty
-            const [gone] = fieldsAt(dd.attributes[idx], fieldPath).splice(fi, 1);
-            for (const r of rowsOfLevel(dd.attributes[idx].rows, fieldPath)) delete r[gone.name];
-          }) }, '✕')));
-        if (f.type === 'table') box.append(fieldsEditor(f.fields || [], [...fieldPath, f.name]));
+          moveButtons('field', fi, fieldList.length - 1, (delta) => commit((dd) => { moveItem(fieldsAt(dd.attributes[idx], fieldPath), fi, delta); }), (i) => `${key}-f${i}`),
+          h('button', { class: 'icon danger', 'aria-label': 'Delete field', title: 'Delete field', 'data-focus': `${key}-f${fi}-del`, onclick: () => {
+            focusOn(`${key}-f${fi}-del`, `${key}-f${fi - 1}-del`, `${key}-add`);
+            commit((dd) => {
+              // with its values: a field of that name added later starts empty
+              const [gone] = fieldsAt(dd.attributes[idx], fieldPath).splice(fi, 1);
+              for (const r of rowsOfLevel(dd.attributes[idx].rows, fieldPath)) delete r[gone.name];
+            });
+          } }, '✕')));
+        if (f.type === 'table') box.append(fieldsEditor(f.fields || [], [...fieldPath, f], `${key}-f${fi}`));
       });
       box.append(h('button', {
+        'data-focus': `${key}-add`,
         onclick: () => commit((dd) => {
           const list = fieldsAt(dd.attributes[idx], fieldPath);
           let i = list.length + 1;
@@ -137,37 +176,42 @@ function attrCard(a, idx) {
       }, '+ Field'));
       return box;
     };
-    card.append(fieldsEditor(a.fields, []));
+    card.append(fieldsEditor(a.fields, [], `a${idx}`));
 
     // the rows, and under a row the rows of its table fields
-    const rowsAt = (at, rowPath) => rowPath.reduce((rows, [name, i]) => (rows[i][name] = rows[i][name] || []), at.rows);
-    const rowsTable = (fieldList, rows, rowPath) => {
-      const key = `a${idx}-${rowPath.map(([n, i]) => `${n}${i}`).join('.')}`;
+    const rowsAt = (at, rowPath) => rowPath.reduce((rows, [{ name }, i]) => (rows[i][name] = rows[i][name] || []), at.rows);
+    const rowsTable = (fieldList, rows, rowPath, key) => {
       const table = h('table', { class: 'rows' }, h('tr', {}, fieldList.map((f) => h('th', { text: f.name })), h('th')));
       (rows || []).forEach((r, ri) => {
-        table.append(h('tr', {}, fieldList.map((f) => (f.type === 'table'
+        table.append(h('tr', {}, fieldList.map((f, fi) => (f.type === 'table'
           ? h('td', { class: 'nested' },
-            h('div', { class: 'nested-rows' }, rowsTable(f.fields || [], r[f.name], [...rowPath, [f.name, ri]]),
-              h('button', { style: 'margin-top:4px', onclick: () => commit((dd) => { rowsAt(dd.attributes[idx], [...rowPath, [f.name, ri]]).push({}); }) }, `+ ${f.name} row`)))
-          : h('td', {}, scalarInput(f.type, r[f.name], (v) => upd((at) => { rowsAt(at, rowPath)[ri][f.name] = v; }, `${key}-r${ri}-${f.name}`), `${key}-r${ri}-${f.name}`)))),
-        h('td', {}, h('button', { class: 'icon danger', 'aria-label': 'Delete row', title: 'Delete row', onclick: () => commit((dd) => { rowsAt(dd.attributes[idx], rowPath).splice(ri, 1); }) }, '✕'))));
+            h('div', { class: 'nested-rows' }, rowsTable(f.fields || [], r[f.name], [...rowPath, [f, ri]], `${key}-r${ri}-c${fi}`),
+              h('button', { style: 'margin-top:4px', 'data-focus': `${key}-r${ri}-c${fi}-add`, onclick: () => commit((dd) => { rowsAt(dd.attributes[idx], [...rowPath, [f, ri]]).push({}); }) }, `+ ${f.name} row`)))
+          : h('td', {}, scalarInput(f.type, r[f.name], (v) => upd((at) => { rowsAt(at, rowPath)[ri][f.name] = v; }, `${key}-r${ri}-c${fi}`), `${key}-r${ri}-c${fi}`)))),
+        h('td', {}, h('button', { class: 'icon danger', 'aria-label': 'Delete row', title: 'Delete row', 'data-focus': `${key}-r${ri}-del`, onclick: () => { focusOn(`${key}-r${ri}-del`, `${key}-r${ri - 1}-del`, `a${idx}-add-row`); commit((dd) => { rowsAt(dd.attributes[idx], rowPath).splice(ri, 1); }); } }, '✕'))));
       });
       return table;
     };
     card.append(h('div', { class: 'hint', style: 'margin:8px 0 0', text: opened ? 'Sample rows - they show on the canvas' : 'Sample rows - they seed model_init and the canvas' }),
-      h('div', { class: 'rows-wrap' }, rowsTable(a.fields, a.rows, [])),
+      h('div', { class: 'rows-wrap' }, rowsTable(a.fields, a.rows, [], `a${idx}`)),
       h('div', { class: 'add-row', style: 'margin-top:6px' },
-        h('button', { onclick: () => commit((dd) => { (dd.attributes[idx].rows = dd.attributes[idx].rows || []).push({}); }) }, '+ Row'),
-        h('button', { title: 'Rows copied from a spreadsheet, or CSV', onclick: () => pasteRowsDialog(idx) }, 'Paste rows…')));
+        h('button', { 'data-focus': `a${idx}-add-row`, onclick: () => commit((dd) => { (dd.attributes[idx].rows = dd.attributes[idx].rows || []).push({}); }) }, '+ Row'),
+        h('button', { 'data-focus': `a${idx}-paste`, title: 'Rows copied from a spreadsheet, or CSV', onclick: () => pasteRowsDialog(idx) }, 'Paste rows…')));
   }
   return card;
 }
 
-// ↑ and ↓ of an entry of a list
-function moveButtons(what, i, last, move) {
+// ↑ and ↓ of an entry of a list. `keyOf(i)`: the focus key of the entry at
+// `i` - the focus goes with the entry, at an end of the list to its name
+function moveButtons(what, i, last, move, keyOf) {
+  const by = (delta) => {
+    const to = keyOf(i + delta);
+    focusOn(`${to}-${delta < 0 ? 'up' : 'down'}`, `${to}-name`);
+    move(delta);
+  };
   return h('span', { class: 'move' },
-    h('button', { class: 'icon', title: `Move ${what} up`, 'aria-label': `Move ${what} up`, disabled: i === 0 ? 'disabled' : null, onclick: () => move(-1) }, '↑'),
-    h('button', { class: 'icon', title: `Move ${what} down`, 'aria-label': `Move ${what} down`, disabled: i === last ? 'disabled' : null, onclick: () => move(1) }, '↓'));
+    h('button', { class: 'icon', title: `Move ${what} up`, 'aria-label': `Move ${what} up`, disabled: i === 0 ? 'disabled' : null, 'data-focus': `${keyOf(i)}-up`, onclick: () => by(-1) }, '↑'),
+    h('button', { class: 'icon', title: `Move ${what} down`, 'aria-label': `Move ${what} down`, disabled: i === last ? 'disabled' : null, 'data-focus': `${keyOf(i)}-down`, onclick: () => by(1) }, '↓'));
 }
 
 // rows from a spreadsheet or a CSV, into the sample rows of a table
@@ -199,15 +243,32 @@ function pasteRowsDialog(idx) {
   ta.focus();
 }
 
+// A sample value under another type: kept where the field of that type can
+// show it - one it cannot would be in the class and under Problems, and
+// nowhere in the panel
+const isFlag = (v) => v === true || v === 'true' || v === 'X';
+const SHOWN = {
+  string: /^/,
+  int: /^-?(\d+(\.\d+)?|\.\d+)(e[-+]?\d+)?$/i,
+  decimal: /^-?(\d+(\.\d+)?|\.\d+)(e[-+]?\d+)?$/i,
+  date: /^\d{4}-\d{2}-\d{2}$/,
+  time: /^\d{2}:\d{2}(:\d{2})?$/,
+};
+function valueAs(type, v) {
+  if (type === 'bool') return isFlag(v) || '';
+  if (v == null || v === false) return '';
+  return SHOWN[type].test(String(v)) ? String(v) : '';
+}
+
 // every row at the depth of a list of fields: the rows of the table, or
 // of the table field `fieldPath` down, in every row above it
 function rowsOfLevel(rows, fieldPath) {
-  return fieldPath.reduce((level, name) => level.flatMap((r) => (Array.isArray(r[name]) ? r[name] : [])), rows || []);
+  return fieldPath.reduce((level, { name }) => level.flatMap((r) => (Array.isArray(r[name]) ? r[name] : [])), rows || []);
 }
 
 function scalarInput(type, value, onValue, focusKey) {
   if (type === 'bool') {
-    return h('input', { type: 'checkbox', checked: value === true || value === 'true', 'aria-label': 'Value', 'data-focus': focusKey, onchange: (e) => onValue(e.target.checked) });
+    return h('input', { type: 'checkbox', checked: isFlag(value), 'aria-label': 'Value', 'data-focus': focusKey, onchange: (e) => onValue(e.target.checked) });
   }
   const t = type === 'date' ? 'date' : type === 'time' ? 'time' : type === 'int' || type === 'decimal' ? 'number' : 'text';
   return h('input', {
@@ -276,20 +337,28 @@ export function renderIssues() {
   // the list itself only while the tab is open
   if (state.panel !== 'issues') return issues;
   const box = $('#issuesPanel');
+  const focus = rememberFocus(box);
   box.replaceChildren();
   if (!issues.length) box.append(h('div', { class: 'empty', text: 'All clear - the class is ready to export.' }));
-  for (const i of issues) {
+  issues.forEach((i, n) => {
+    const go = () => {
+      if (!i.node) return;
+      select(i.node);
+      // the property the line is about, in view and focused
+      if (i.prop) focusProp(i.prop);
+    };
     box.append(h('div', {
       class: `issue ${i.level}${i.node ? ' at' : ''}`,
-      onclick: () => {
-        if (!i.node) return;
-        select(i.node);
-        // the property the line is about, in view and focused
-        if (i.prop) focusProp(i.prop);
-      },
+      // a line that leads to a control does so by the keys too
+      tabindex: i.node ? '0' : null,
+      'data-focus': `i${n}`,
+      onclick: go,
+      onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); go(); } },
     },
     h('span', { class: 'lvl', text: i.level === 'error' ? '✕' : i.level === 'warning' ? '!' : 'i' }), h('span', { class: 'itext', text: i.text }),
-    i.fix ? h('button', { class: 'fix', onclick: (e) => { e.stopPropagation(); applyFix(i.fix); } }, i.fix.label) : null));
-  }
+    i.fix ? h('button', { class: 'fix', 'data-focus': `i${n}-fix`, onclick: (e) => { e.stopPropagation(); applyFix(i.fix); } }, i.fix.label) : null));
+  });
+  // a fixed problem leaves the list: the keys go on with the one in its place
+  restoreFocus(box, focus);
   return issues;
 }

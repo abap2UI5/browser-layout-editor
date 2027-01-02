@@ -209,6 +209,22 @@ test('an attribute and an event added in the editor are declared and handled in 
   assert.equal(classFiles(d)['src/zcl_my_form.clas.abap'], out);
 });
 
+test('an attribute added under the name of a method or of an attribute of another section is an error', () => {
+  const source = generateClass(createDesign()).replace('  PRIVATE SECTION.\n', `  PRIVATE SECTION.
+    TYPES: BEGIN OF ty_s_line,
+             city TYPE string,
+           END OF ty_s_line.
+    DATA: mv_secret TYPE string, mv_more TYPE i.
+    METHODS render.
+`);
+  const d = fromClass(source, createDesign());
+  const said = () => problems(d).filter((i) => i.level === 'error').map((i) => /^Attribute (\w+): the class has/.exec(i.text)?.[1]);
+  assert.deepEqual(said(), []);
+  for (const name of ['mv_more', 'render', 'ty_s_line', 'city']) d.attributes.push({ name, type: 'string', value: '' });
+  // a component of a structure is no component of the class
+  assert.deepEqual(said(), ['mv_more', 'render', 'ty_s_line']);
+});
+
 test('an event the class cannot take a branch for is said, not lost', () => {
   const src = readFileSync(SAMPLE, 'utf8');
   const d = fromClass(src, createDesign());

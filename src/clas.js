@@ -1370,6 +1370,29 @@ function changedDeclarations(design) {
   return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
 }
 
+// The attributes the editor adds to the opened class under a name the class
+// has already: a method, or an attribute of another section - `known` are
+// those the editor read from it, which it does not declare again
+function takenNames(design) {
+  const { source, declared } = design.abap;
+  const mask = maskSource(source);
+  const definition = (/\bCLASS\s+\S+\s+DEFINITION\b[\s\S]*?\bENDCLASS\b/i.exec(mask) || [''])[0];
+  const taken = new Set();
+  // a component between BEGIN OF and END OF is its structure's, not the class's
+  let depth = 0;
+  for (const { start, end } of statementsOf(definition)) {
+    const m = /^\s*(?:CLASS-)?(?:DATA|METHODS|EVENTS|CONSTANTS|TYPES|ALIASES)\b(\s*:)?([\s\S]*)$/i.exec(definition.slice(start, end - 1));
+    for (const part of m ? (m[1] ? m[2].split(',') : [m[2]]) : []) {
+      const [, block, name] = /^\s*(?:(BEGIN|END)\s+OF\s+)?(\w+)/i.exec(part) || [];
+      const opens = block && block.toUpperCase() === 'BEGIN';
+      if (name && !depth && (opens || !block)) taken.add(name.toLowerCase());
+      if (block) depth += opens ? 1 : -1;
+    }
+  }
+  const known = new Set((declared || []).map((n) => n.toLowerCase()));
+  return design.attributes.map((a) => a.name).filter((name) => !known.has(name.toLowerCase()) && taken.has(name.toLowerCase()));
+}
+
 // the attributes the PUBLIC SECTION of `source` declares, read once per source
 let sectionOf = { source: null, attributes: [] };
 function sourceAttributes(source) {
@@ -1419,6 +1442,7 @@ export function problems(design) {
     for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
   }
   if (design.abap && design.abap.source) {
+    for (const name of takenNames(design)) issues.push({ level: 'error', text: `Attribute ${name}: the class has a component of that name already - rename it` });
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
   }
   for (const { line, length } of longLines(written.source)) {

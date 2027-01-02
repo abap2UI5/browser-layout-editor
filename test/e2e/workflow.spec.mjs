@@ -67,6 +67,27 @@ test('a check with a fix: one click creates the attribute a binding names', asyn
   expect(await abapOf(page)).toMatch(/DATA customer_city +TYPE string\./);
 });
 
+test('the Problems go by the keys: Enter on a line goes to its control, a fix keeps the focus in the list', async ({ designer: page }) => {
+  const input = await page.evaluate(() => {
+    const { commit, state } = window.designer;
+    commit((d) => {
+      const content = d.root.aggs.content[0].aggs.content;
+      for (const id of ['nin1', 'nin2']) content.push({ id, type: 'Input', props: { value: { m: 'b', v: `missing_${id}` } }, events: {}, aggs: {} });
+    });
+    return state.design.root.aggs.content[0].aggs.content.at(-1).id;
+  });
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  const line = page.locator('#issuesPanel .issue', { hasText: 'missing_nin2' });
+  await line.focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => selected(page)).toBe(input);
+  const fixes = page.locator('#issuesPanel .fix', { hasText: 'Create missing_' });
+  await fixes.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(fixes).toHaveCount(1);
+  await expect(fixes.first()).toBeFocused();
+});
+
 test('an export with errors asks in the editor, and can show the problems instead', async ({ designer: page }) => {
   await page.evaluate(() => window.designer.commit((d) => { d.className = '1BAD'; }));
   await page.locator('#btnExport').click();
@@ -172,6 +193,69 @@ test('attributes change their order, rows come pasted from a spreadsheet', async
   const at = await page.evaluate((n) => window.designer.state.design.attributes.find((a) => a.name === n), name);
   expect(at.fields.map((f) => f.name)).toEqual(['TEXT', 'CITY']);
   expect(at.rows).toEqual([{ TEXT: 'Anna', CITY: 'Berlin' }, { TEXT: 'Ben', CITY: 'Paris' }]);
+});
+
+test('the Data tab keeps the keys: after a rename, a move and a deletion, and a press right after a rename counts', async ({ designer: page }) => {
+  await page.getByRole('tab', { name: 'Data' }).click();
+  const cards = page.locator('#dataPanel .attr');
+  const before = await cards.count();
+  const add = page.locator('#dataPanel').getByRole('button', { name: '+ Table' });
+  await add.click();
+  await expect(cards).toHaveCount(before + 1);
+  await expect(add).toBeFocused();
+  const card = cards.last();
+  const at = () => page.evaluate(() => window.designer.state.design.attributes.at(-1));
+  // a press takes longer than a frame: the panel is not drawn anew under it
+  await card.locator('.aname').fill('t_orders');
+  const row = card.getByRole('button', { name: '+ Row', exact: true });
+  await row.click({ delay: 120 });
+  await expect(card.locator('.rows tr')).toHaveCount(3);
+  await expect(row).toBeFocused();
+  expect((await at()).name).toBe('t_orders');
+  // Tab goes on from the field that was left
+  await card.getByLabel('Field name').fill('city');
+  await page.keyboard.press('Tab');
+  await expect(card.locator('th').first()).toHaveText('CITY');
+  await expect(card.getByLabel('Field type')).toBeFocused();
+  // the same name in other letters, and a name taken back
+  const name = card.locator('.aname');
+  await name.fill('1x');
+  await name.press('Enter');
+  await expect(name).toHaveClass(/invalid/);
+  await name.fill('T_ORDERS');
+  await name.press('Enter');
+  await expect(name).toHaveValue('t_orders');
+  await expect(name).not.toHaveClass(/invalid/);
+  // the arrow goes with the attribute
+  await card.getByRole('button', { name: 'Move attribute up' }).press('Enter');
+  const moved = cards.nth(-2);
+  await expect(moved.locator('.aname')).toHaveValue('t_orders');
+  await expect(moved.getByRole('button', { name: 'Move attribute up' })).toBeFocused();
+  await moved.getByRole('button', { name: 'Delete row' }).last().press('Enter');
+  await expect(moved.locator('.rows tr')).toHaveCount(2);
+  await expect(moved.getByRole('button', { name: 'Delete row' })).toBeFocused();
+});
+
+test('another type keeps the values it can show, a renamed field is renamed in the expressions of its rows', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.attributes.push({ name: 'total', type: 'int', value: '42' },
+      { name: 't_rows', type: 'table', fields: [{ name: 'PRICE', type: 'string' }], rows: [{ PRICE: '12.50' }, { PRICE: 'on request' }] });
+    const text = { id: 'nexpr', type: 'Text', props: { text: { m: 'x', v: "{= ${PRICE} ? 'PRICE' : '' }" } }, events: {}, aggs: {} };
+    const item = { id: 'nitem', type: 'CustomListItem', props: {}, events: {}, aggs: { content: [text] } };
+    d.root.aggs.content[0].aggs.content.push({ id: 'nlist', type: 'List', props: { items: { m: 'b', v: 't_rows' } }, events: {}, aggs: { items: [item] } });
+  }));
+  await page.getByRole('tab', { name: 'Data' }).click();
+  const cards = page.locator('#dataPanel .attr');
+  await cards.nth(-2).getByLabel('Attribute type').selectOption('string');
+  await expect(cards.nth(-2).getByLabel('Value')).toHaveValue('42');
+  await cards.last().getByLabel('Field type').selectOption('decimal');
+  const field = cards.last().getByLabel('Field name');
+  await field.fill('COST');
+  await field.press('Enter');
+  await expect(cards.last().locator('th').first()).toHaveText('COST');
+  const d = await page.evaluate(() => window.designer.state.design);
+  expect(d.attributes.at(-1).rows).toEqual([{ COST: '12.50' }, { COST: '' }]);
+  expect(JSON.stringify(d.root)).toContain("{= ${COST} ? 'PRICE' : '' }");
 });
 
 test('Try mode lists the events and what the user changed', async ({ designer: page }) => {
