@@ -45,6 +45,9 @@ test('a class the playground hands over (#playground=) reads back as the files i
   assert.deepEqual(await filesFromPlaygroundFragment(await playgroundFragment(files)), files);
   await assert.rejects(filesFromPlaygroundFragment('1abc'), /version/);
   await assert.rejects(filesFromPlaygroundFragment(''), /version/);
+  // cut off on its way: said in words, not in the browser's or JSON's
+  const cut = (await playgroundFragment(files)).slice(0, -40);
+  await assert.rejects(filesFromPlaygroundFragment(cut), /damaged/);
   const empty = await playgroundFragment([]);
   await assert.rejects(filesFromPlaygroundFragment(empty), /no files/);
 });

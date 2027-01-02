@@ -4,9 +4,9 @@
 // undo, saves to localStorage and tells the listeners. The panels render
 // on 'change' and 'select' (app.js wires them), so this module knows no
 // panel.
-import { findNode, normalizeDesign } from '../model.js';
+import { findNode, normalizeDesign, walk } from '../model.js';
 import { STARTERS } from '../starters.js';
-import { toBase64Url } from '../handoff.js';
+import { toBase64Url, fromBase64Url, deflate, inflate } from '../handoff.js';
 import { PLAYGROUND_ROOT, TOOLS } from '../family.js';
 import { $, displayType, toastError, setStatus } from './dom.js';
 import { withStoredRelease } from './release.js';
@@ -157,9 +157,14 @@ export function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch { /* private mode */ }
 }
 
+// the text this tab last read from the store or wrote into it: another one
+// there is another tab's design
+let stored = null;
+
 export function loadDesign() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
+    stored = raw;
     if (raw) {
       return normalizeDesign(JSON.parse(raw));
     }
@@ -169,34 +174,39 @@ export function loadDesign() {
 
 // what the editor starts with when the browser holds no design it can use
 export function freshDesign() {
-  return withStoredRelease(STARTERS.find((s) => s.id === 'form').make());
+  const d = withStoredRelease(STARTERS.find((s) => s.id === 'form').make());
+  untouched.add(JSON.stringify(d));
+  return d;
 }
 
 // A design in a link: #d=<base64 of the deflated JSON> - a few kilobytes
 // for a page, well inside what a browser takes in a URL
 export async function designToLink(d) {
-  const bytes = new TextEncoder().encode(JSON.stringify(d));
-  const packed = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
-  // in chunks: one spread of a large design's bytes overflows the stack
-  return `${location.origin}${location.pathname}#d=${toBase64Url(new Uint8Array(packed))}`;
+  return `${location.origin}${location.pathname}#d=${toBase64Url(await deflate(JSON.stringify(d)))}`;
 }
 
 // null when the fragment is no design link at all; a design link that
 // does not unpack - cut off on its way, or changed - fails with what to
 // tell the user, never with the browser's own "Failed to fetch"
 export const DAMAGED_LINK = 'The link is damaged: it was cut off or changed on its way, and holds no design. Ask for the link again.';
+// three kilobytes of a link hold a hundred thousand controls. The design of
+// a link is stored before it is shown, and rendered at every start: one that
+// takes the browser half a minute takes it every time from then on
+const MAX_LINKED_CONTROLS = 10_000;
 export async function designFromLink(hash) {
   if (!/^#d=/.test(hash || '')) return null;
   const m = /^#d=([A-Za-z0-9_-]+)$/.exec(hash);
   if (!m) throw new Error(DAMAGED_LINK);
+  let d;
   try {
-    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
-    const bytes = Uint8Array.from(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
-    const json = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
-    return normalizeDesign(JSON.parse(json));
+    d = normalizeDesign(JSON.parse(await inflate(fromBase64Url(m[1]))));
   } catch {
     throw new Error(DAMAGED_LINK);
   }
+  let controls = 0;
+  walk(d.root, () => { controls += 1; return true; });
+  if (controls > MAX_LINKED_CONTROLS) throw new Error(`The link holds a design of ${controls} controls - more than the editor can show. It is not opened.`);
+  return d;
 }
 
 // the design as text, kept per revision: a commit needs the text of the
@@ -221,7 +231,10 @@ export function flushPersist() {
   clearTimeout(persistTimer);
   persistTimer = null;
   try {
-    localStorage.setItem(STORE_KEY, snapshot());
+    const there = localStorage.getItem(STORE_KEY);
+    if (there && there !== stored && there !== snapshot()) keepTheirs(there);
+    storeDesign(snapshot());
+    stored = snapshot();
     storeFailed = false;
     setStatus('saved in this browser');
   } catch {
@@ -232,8 +245,36 @@ export function flushPersist() {
 }
 let storeFailed = false;
 
+// The open design goes before the ones it replaced: a store that is full
+// gives up the oldest of Recent for it - and gets them back when even that
+// does not make the room
+function storeDesign(json) {
+  try { localStorage.setItem(STORE_KEY, json); return; } catch (err) {
+    const list = storeFailed ? [] : recentDesigns();
+    for (let n = list.length - 1; n >= 0; n--) {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, n)));
+      try { localStorage.setItem(STORE_KEY, json); return; } catch { /* one more */ }
+    }
+    if (list.length) localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+    throw err;
+  }
+}
+
+// The design of another tab this one is about to overwrite goes to Recent:
+// that tab may be closed by now, and nobody else has it. Two tabs edited
+// in turn leave one entry, not one per edit - of the same design, which its
+// first control tells: a third tab's takes nobody's place.
+let theirs = null;
+function keepTheirs(json) {
+  try {
+    const d = normalizeDesign(JSON.parse(json));
+    const top = (x) => x.root.aggs.content[0] && x.root.aggs.content[0].id;
+    theirs = rememberRecent(d, theirs && top(JSON.parse(theirs.json)) === top(d) ? theirs : null);
+  } catch { /* not a design */ }
+}
+
 // another tab of the editor saved its design over this one's: say so -
-// the next edit here would overwrite it in turn
+// the next edit here overwrites it in turn (and keeps it under Recent)
 const otherTab = [];
 export function onOtherTab(fn) { otherTab.push(fn); }
 if (typeof window !== 'undefined') {
@@ -307,7 +348,7 @@ export function commit(fn, opts = {}) {
     if (state.undo.length > 200) state.undo.shift();
   }
   state.lastMergeKey = opts.mergeKey || null;
-  state.redo = [];
+  dropRedo();
   if (typeof next === 'string') { state.selected = next; state.also = []; reveal(); }
   state.rev += 1;
   snap = { rev: state.rev, json: after };
@@ -359,22 +400,46 @@ function storedList(key) {
 export function recentDesigns() {
   return storedList(RECENT_KEY);
 }
-function rememberRecent(d) {
-  if (!d || !d.root) return;
+// templates as they came: one nobody touched is a click away under New, and
+// looking through them must not push the user's designs out of Recent
+const untouched = new Set();
+// the entry made; `instead`: an entry it takes the place of
+function rememberRecent(d, instead) {
+  if (!d || !d.root) return null;
   const json = JSON.stringify(d);
-  const list = recentDesigns().filter((r) => r.json !== json);
-  list.unshift({ className: d.className, description: d.description || '', at: Date.now(), json });
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 8))); } catch { /* quota */ }
+  if (untouched.has(json)) return null;
+  const entry = { className: d.className, description: d.description || '', at: Date.now(), json };
+  const list = recentDesigns().filter((r) => r.json !== json && !(instead && r.at === instead.at && r.json === instead.json));
+  list.unshift(entry);
+  // a store that is full takes fewer: the newest goes before the oldest
+  for (let n = Math.min(list.length, 8); n > 0; n--) {
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, n))); return entry; } catch { /* quota */ }
+  }
+  return null;
+}
+
+// An edit ends what Redo could bring back. A whole design among it - Undo
+// went back past the one that had been opened - is no step but the work on
+// that design: its last state goes to Recent
+function dropRedo() {
+  const seen = new Set([state.doc]);
+  for (const r of state.redo) {
+    if (seen.has(r.doc)) continue;
+    seen.add(r.doc);
+    rememberRecent(JSON.parse(r.json));
+  }
+  state.redo = [];
 }
 
 let docs = 0;
 // true when the design was replaced - in Try it is not, and whoever asked
-// must not say it was
-export function replaceDesign(d) {
+// must not say it was. `opts.template`: `d` is a template as it came
+export function replaceDesign(d, opts = {}) {
   if (!changesDesign()) return false;
+  if (opts.template) untouched.add(JSON.stringify(d));
   rememberRecent(state.design);
   state.undo.push(step());
-  state.redo = [];
+  dropRedo();
   state.design = d;
   docs += 1;
   state.doc = docs;
@@ -399,14 +464,23 @@ export function libraryDesigns() {
 function writeLibrary(list) {
   localStorage.setItem(LIBRARY_KEY, JSON.stringify(list));
 }
-// true when a design of that class name was there and is replaced
+// What became of the draft of that class name: '' when there was none,
+// 'updated' when it was an earlier state of the open design, which Undo
+// still reaches, 'replaced' when it was another one - every template comes
+// with the same class name - which goes to Recent
 export function saveToLibrary(d) {
   const list = libraryDesigns();
-  const had = list.some((r) => r.className === d.className);
+  const had = list.find((r) => r.className === d.className);
+  const json = JSON.stringify(d);
+  const own = !had || had.json === json || state.undo.some((u) => u.doc === state.doc && u.json === had.json);
   const rest = list.filter((r) => r.className !== d.className);
-  rest.unshift({ className: d.className, description: d.description || '', at: Date.now(), json: JSON.stringify(d) });
+  rest.unshift({ className: d.className, description: d.description || '', at: Date.now(), json });
   writeLibrary(rest);
-  return had;
+  // typing goes on in a step of its own: Undo comes back to the draft
+  state.lastMergeKey = null;
+  if (own) return had ? 'updated' : '';
+  try { rememberRecent(JSON.parse(had.json)); } catch { /* not a design */ }
+  return 'replaced';
 }
 export function removeFromLibrary(className) {
   writeLibrary(libraryDesigns().filter((r) => r.className !== className));

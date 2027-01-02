@@ -13,10 +13,12 @@ const ABAP_KW = /\b(CLASS|DEFINITION|PUBLIC|PROTECTED|PRIVATE|SECTION|INTERFACES
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function highlightAbapLine(line) {
+// a comment at the end of a line too: its words are no keywords, and the
+// quote of a "don't" in it opens no text
+export function highlightAbapLine(line) {
   if (/^\s*"/.test(line) || /^\*/.test(line)) return `<span class="cmt">${esc(line)}</span>`;
-  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\|)/);
-  return parts.map((p, i) => (i % 2 ? `<span class="str">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
+  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\||".*$)/);
+  return parts.map((p, i) => (i % 2 ? `<span class="${p[0] === '"' ? 'cmt' : 'str'}">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
 }
 
 // one pass: a second replace would find `="tag"` in the span the first
@@ -72,7 +74,7 @@ export function renderCode() {
     const n = nodeIds[i] && nodeIds[i] !== 'root' ? ` data-node="${nodeIds[i]}"` : '';
     return { text: l, attrs: `<span class="ln" data-n="${i + 1}"${n}>` };
   });
-  const html = (r) => `${r.attrs}${hl(r.text) || ' '}</span>`;
+  const html = (r) => `${r.attrs}${hl(r.text) || '<br>'}</span>`;
   // typing changes a line or two of a class of thousands: only the lines
   // that differ are written anew while their number and the tab stay
   const was = shown && shown.code === state.code && shown.rows.length === rows.length && pre.children.length === rows.length ? shown.rows : null;
@@ -104,7 +106,7 @@ function renderDiff(pre, d) {
   }
   pre.innerHTML = h.lines.map((l) => (l.op === '…'
     ? `<span class="ln skip">⋯ ${l.count} unchanged line${l.count === 1 ? '' : 's'}</span>`
-    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || ' '}</span>`)).join('');
+    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || '<br>'}</span>`)).join('');
 }
 
 // what the tab shows, as text: the class, the view, or the changes as a

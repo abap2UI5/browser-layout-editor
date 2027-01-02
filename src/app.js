@@ -287,7 +287,12 @@ function wire() {
       if (state.panel === 'layers') renderLayers();
     };
   }
-  // a click on a line of the class selects the control it writes
+  // a click on a line of the class selects the control it writes; Shift adds
+  // it to the selection, instead of the browser's text from the last click
+  // to here - text that is selected already still grows
+  $('#code').addEventListener('mousedown', (e) => {
+    if (e.shiftKey && e.target.closest('.ln[data-node]') && !getSelection().toString()) e.preventDefault();
+  });
   $('#code').addEventListener('click', (e) => {
     const ln = e.target.closest('.ln[data-node]');
     if (ln && !getSelection().toString()) select(ln.dataset.node, { fromCode: true, extend: e.ctrlKey || e.metaKey || e.shiftKey });
@@ -395,7 +400,7 @@ function wire() {
 
 on('change', scheduleRender);
 // two tabs of the editor share one browser store: the last edit wins
-onOtherTab((json) => toast('Another tab of the editor saved its design over this one - your next edit here wins', {
+onOtherTab((json) => toast('Another tab of the editor saved its design over this one - your next edit here wins, theirs goes to Recent', {
   label: 'Load theirs',
   run: () => { leaveTry(); try { replaceDesign(normalizeDesign(JSON.parse(json))); } catch { /* not a design */ } },
 }));
@@ -434,6 +439,9 @@ try {
 loadPreview();
 if (unreadable) toastError(`The design stored in this browser cannot be shown (${unreadable.message}) - the editor started with a new one.`);
 
+// asked before the address is read below, which cleans it
+const fromLink = location.hash.startsWith('#d=') || location.hash.startsWith('#playground=') || new URLSearchParams(location.search).has('src') || new URLSearchParams(location.search).has('class');
+
 // a class to open: ?src=<raw GitHub URL> (the playground's parameter) or
 // ?class=<name>&repo=<owner/repo>[&ref=<branch>][&path=<folder>]
 openClassFromUrl(new URLSearchParams(location.search));
@@ -457,7 +465,6 @@ openClassFromPlayground();
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#playground=')) leaveTry(); openClassFromPlayground(); });
 
 // the first visit's hint strip - not over a design a link or a class brought
-const fromLink = location.hash.startsWith('#d=') || location.hash.startsWith('#playground=') || new URLSearchParams(location.search).has('src') || new URLSearchParams(location.search).has('class');
 if (!fromLink) {
   showFirstSteps({
     controls: () => { showPanel('insert'); if (onPhone()) showPane('drawer'); const list = $('#insertList'); list.classList.add('is-pointed'); setTimeout(() => list.classList.remove('is-pointed'), 1600); $('#insertSearch').focus(); },

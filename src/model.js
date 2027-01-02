@@ -1019,8 +1019,9 @@ export function validate(design) {
         for (const name of new Set(paths)) {
           if (!sent.has(name) && (name === name.toUpperCase() || sent.has(name.toUpperCase()))) issues.push({ level: 'warning', text: `${n.type}.${p} names /${name}, which is not an attribute - it stays empty`, node: n.id, prop: p });
         }
-        // and {NAME} in the rows of a table: a field of theirs
-        const ctx = rowContext(design, n.id);
+        // and {NAME} in the rows of a table: a field of theirs - a list
+        // bound by hand names fields of its own rows too, in a sorter
+        const ctx = bindableAggs(n).includes(p) ? null : rowContext(design, n.id, find);
         const fields = ctx ? [...String(v.v ?? '').matchAll(/(?:\{\s*|\bpath\s*:\s*['"])([A-Z][A-Z0-9_]*)(?=\s*[}/'"])/g)].map((m) => m[1]) : [];
         for (const name of new Set(fields)) {
           if (!ctx.fields.some((f) => f.name === name)) issues.push({ level: 'warning', text: `${n.type}.${p} names ${name}, and ${ctx.name} has no such field - it stays empty`, node: n.id, prop: p });

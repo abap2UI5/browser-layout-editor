@@ -303,6 +303,20 @@ test('a design that came by link gets no hint strip', async ({ page }) => {
   await waitRendered(page2);
   await expect(page2.locator('#toast')).toContainText('from the link');
   await expect(page2.locator('#first-steps')).toHaveCount(0);
+  // neither does a class: by URL, or handed over by the playground
+  const handedOver = await page.evaluate(async () => {
+    const { playgroundFragment } = await import('./src/handoff.js');
+    return playgroundFragment([{ name: 'zcl_x.clas.abap', source: window.designer.generateClassSource(window.designer.state.design) }]);
+  });
+  for (const address of ['/index.html?src=/test/fixtures/z2ui5_cl_smp_app_493.clas.abap', `/index.html#playground=${handedOver}`]) {
+    await page2.goto('about:blank');
+    await page2.goto(address);
+    await expect(page2.locator('#dlgTitle'), address.slice(0, 20)).toContainText('Opened');
+    await expect(page2.locator('#first-steps'), address.slice(0, 20)).toHaveCount(0);
+  }
+  // a link that names a class and not where it is says what is missing
+  await page2.goto('/index.html?class=ZCL_X');
+  await expect(page2.locator('#toast')).toContainText('repo=');
 });
 
 test('the UI5 of the preview: the releases every tool offers, any version, a URL or latest', async ({ designer: page }) => {

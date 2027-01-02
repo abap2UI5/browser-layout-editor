@@ -8,8 +8,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location ??= new URL('http://127.0.0.1:8080/index.html');
-const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, readPrefs, state } = await import('../src/ui/store.js');
+const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, readPrefs, state, commit, undo, replaceDesign, flushPersist, loadDesign, recentDesigns, libraryDesigns, saveToLibrary } = await import('../src/ui/store.js');
 const { STARTERS } = await import('../src/starters.js');
+const { toBase64Url, deflate } = await import('../src/handoff.js');
 
 test('a link may name a version, local, a path on this server or a trusted host', () => {
   for (const v of ['1.71.80', 'local', 'local:1.71.80', '/ui5/mine/resources', './ui5/', '../ui5',
@@ -112,6 +113,131 @@ test('a design link that was cut off or changed says it is damaged', async () =>
     await assert.rejects(designFromLink(h), (err) => err.message === DAMAGED_LINK && !/fetch/i.test(err.message), h.slice(0, 30));
   }
 });
+
+test('a design link that unpacks to gigabytes, or to more controls than a browser shows, is refused', async () => {
+  const hash = async (json) => `#d=${toBase64Url(await deflate(json))}`;
+  const head = '{"version":1,"root":{"type":"mvc:View"';
+  await assert.rejects(designFromLink(await hash(`${head}},"description":"${'x'.repeat(21e6)}"}`)), { message: DAMAGED_LINK });
+  const many = (n) => `${head},"aggs":{"content":[${Array(n).fill('{"type":"Button"}').join(',')}]}}}`;
+  await assert.rejects(designFromLink(await hash(many(60000))), /60001 controls/);
+  assert.equal((await designFromLink(await hash(many(2000)))).root.aggs.content.length, 2000);
+});
+
+// The browser store with a quota, in characters, for what follows; the
+// design that is open is the form, as at a first start
+function withStore(fn) {
+  const store = new Map();
+  const quota = { max: Infinity };
+  const was = { localStorage: globalThis.localStorage, document: globalThis.document, setTimeout: globalThis.setTimeout };
+  // a toast's 20 seconds must not keep the test run waiting
+  globalThis.setTimeout = (...args) => was.setTimeout(...args).unref();
+  globalThis.document = { getElementById: () => null, querySelector: () => ({ replaceChildren() {}, classList: { add() {}, remove() {} }, setAttribute() {} }), createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }), createTextNode: (t) => t };
+  globalThis.Node ??= class {};
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => {
+      let size = k.length + v.length;
+      for (const [key, value] of store) if (key !== k) size += key.length + value.length;
+      if (size > quota.max) throw new Error('quota');
+      store.set(k, v);
+    },
+    removeItem: (k) => store.delete(k),
+  };
+  try {
+    state.design = loadDesign();
+    state.undo = []; state.redo = []; state.lastMergeKey = null; state.rev += 1;
+    const describe = (description) => { commit((d) => { d.description = description; }); flushPersist(); };
+    const open = () => JSON.parse(store.get(DESIGN_KEY)).description;
+    const used = () => [...store].reduce((n, [k, v]) => n + k.length + v.length, 0);
+    fn({ store, quota, used, describe, open, recent: () => recentDesigns().map((r) => r.description) });
+  } finally { Object.assign(globalThis, was); }
+}
+const DESIGN_KEY = 'abap2ui5-designer:design';
+const template = (id) => STARTERS.find((s) => s.id === id).make();
+
+test('looking through the templates does not push the user\'s designs out of Recent', () => withStore(({ describe, recent }) => {
+  describe('my work');
+  for (let i = 0; i < 9; i++) replaceDesign(template(i % 2 ? 'form' : 'table'), { template: true });
+  assert.deepEqual(recent(), ['my work']);
+  // one that was edited is the user's design
+  describe('from a template');
+  replaceDesign(template('form'), { template: true });
+  assert.deepEqual(recent(), ['from a template', 'my work']);
+}));
+
+test('work on a design that Undo went back past is under Recent once an edit ends the redo', () => withStore(({ describe, recent }) => {
+  describe('mine');
+  replaceDesign(template('table'), { template: true });
+  describe('half an hour');
+  describe('an hour of work');
+  for (let i = 0; i < 3; i++) undo();
+  assert.equal(state.design.description, 'mine');
+  // Redo still has it
+  assert.deepEqual(recent(), ['mine']);
+  describe('mine, edited on');
+  assert.deepEqual(recent(), ['an hour of work', 'mine']);
+  // within one design an edit after Undo is as ever
+  describe('a step');
+  undo();
+  describe('another step');
+  assert.deepEqual(recent(), ['an hour of work', 'mine']);
+}));
+
+test('the design of another tab this one overwrites is under Recent', () => withStore(({ store, describe, open, recent }) => {
+  describe('mine');
+  const other = template('table');
+  const theirs = (description, d = other) => store.set(DESIGN_KEY, JSON.stringify({ ...d, description }));
+  theirs('theirs');
+  describe('mine, edited on');
+  assert.equal(open(), 'mine, edited on');
+  assert.deepEqual(recent(), ['theirs']);
+  // edited in turn: one entry, the last state of theirs
+  for (let i = 0; i < 4; i++) { theirs(`theirs ${i}`); describe(`mine ${i}`); }
+  assert.deepEqual(recent(), ['theirs 3']);
+  // what this tab wrote itself is nobody else's
+  describe('mine at last');
+  assert.deepEqual(recent(), ['theirs 3']);
+  // a third tab's design is one of its own
+  theirs('the third', template('table'));
+  describe('mine after all');
+  assert.deepEqual(recent(), ['the third', 'theirs 3']);
+}));
+
+test('a full store keeps the newest: the design that is open, then the one just replaced', () => withStore(({ quota, used, describe, open, recent }) => {
+  for (let i = 0; i < 6; i++) { describe(`${i}${'x'.repeat(20000)}`); replaceDesign(template('form')); }
+  assert.equal(recent().length, 6);
+  // full, all but a little
+  quota.max = used() + 1000;
+  describe('y'.repeat(40000));
+  assert.equal(open().length, 40000);
+  const left = recent();
+  assert.equal(left[0][0], '5');
+  assert.ok(left.length && left.length < 6);
+  replaceDesign(template('form'));
+  assert.equal(recent()[0].length, 40000);
+  // no room at all: nothing is given up for it
+  const before = recent();
+  describe('z'.repeat(900000));
+  assert.deepEqual(recent(), before);
+}));
+
+test('a draft another design of that class name replaces is under Recent, an earlier state of its own is not', () => withStore(({ describe, recent }) => {
+  describe('precious');
+  assert.equal(saveToLibrary(state.design), '');
+  const type = (description) => commit((d) => { d.description = description; }, { mergeKey: 'description' });
+  type('precious, typed on');
+  assert.equal(saveToLibrary(state.design), 'updated');
+  type('precious, and on');
+  assert.equal(saveToLibrary(state.design), 'updated');
+  assert.deepEqual(recent(), []);
+  // the template comes with the class name the draft has
+  replaceDesign(template('form'), { template: true });
+  localStorage.removeItem('abap2ui5-designer:recent');
+  describe('another one');
+  assert.equal(saveToLibrary(state.design), 'replaced');
+  assert.deepEqual(libraryDesigns().map((r) => r.description), ['another one']);
+  assert.deepEqual(recent(), ['precious, and on']);
+}));
 
 test('preferences nobody can read give way to the defaults', () => {
   assert.deepEqual(readPrefs('{"recentTypes":{"a":1},"view":"nope","theme":7,"zoom":"x","device":null,"ui5":[],"drawerW":"9","themeAuto":1}'), { themeAuto: 1 });
