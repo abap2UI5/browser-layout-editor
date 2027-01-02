@@ -275,6 +275,11 @@ function pruneSelection() {
   state.also = state.also.filter((id) => id !== state.selected && id !== 'root' && findNode(state.design.root, id));
 }
 
+// a selected node is never hidden in a collapsed branch
+function reveal() {
+  for (const x of selectedIds()) for (const a of ancestors(x)) state.collapsed.delete(a.id);
+}
+
 // Every change: snapshot for undo, apply, then re-render. `fn` may return
 // the id to select next. Typing into one field merges into one undo step
 // (`mergeKey`) and keeps the focus where it is (`keepFocus`).
@@ -303,7 +308,7 @@ export function commit(fn, opts = {}) {
   }
   state.lastMergeKey = opts.mergeKey || null;
   state.redo = [];
-  if (typeof next === 'string') { state.selected = next; state.also = []; }
+  if (typeof next === 'string') { state.selected = next; state.also = []; reveal(); }
   state.rev += 1;
   snap = { rev: state.rev, json: after };
   pruneSelection();
@@ -321,6 +326,7 @@ function restore(entry) {
   state.rev += 1;
   snap = { rev: state.rev, json: entry.json };
   pruneSelection();
+  reveal();
   persist();
   emit('change', {});
   emit('select', {});
@@ -425,8 +431,7 @@ export function select(id, opts = {}) {
   }
   // typing after a change of selection is a new undo step
   state.lastMergeKey = null;
-  // a selected node is never hidden in a collapsed branch
-  for (const x of selectedIds()) for (const a of ancestors(x)) state.collapsed.delete(a.id);
+  reveal();
   emit('select', opts);
 }
 
@@ -437,7 +442,7 @@ export function selectMany(ids) {
   state.selected = ok[ok.length - 1];
   state.also = ok.slice(0, -1);
   state.lastMergeKey = null;
-  for (const x of ok) for (const a of ancestors(x)) state.collapsed.delete(a.id);
+  reveal();
   emit('select', {});
 }
 
