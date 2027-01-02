@@ -371,6 +371,9 @@ function seedRows(fields, rowsIn) {
   ]);
 }
 
+// a row on one line; one that sets nothing is an initial line ( )
+const rowText = (cells) => (cells.length ? `( ${cells.map(([n, v]) => `${n} = ${v}`).join(' ')} )` : '( )');
+
 // one row with a nested table in it, one field per line: ( a = 1
 // nodes = VALUE #( ( ... ) ( ... ) ) ) over several lines
 function nestedRowLines(cells, indent, tail) {
@@ -386,13 +389,9 @@ function nestedRowLines(cells, indent, tail) {
       const inner = indent + '    ';
       v.rows.forEach((row, i) => {
         const rowTail = i === v.rows.length - 1 ? ` )${last ? ` )${tail}` : ''}` : '';
-        if (row.every(([, x]) => typeof x === 'string') && inner.length + 2 + row.map(([a, b]) => `${a} = ${b}`).join(' ').length + 2 + rowTail.length <= MAX_LINE) {
-          lines.push(`${inner}( ${row.map(([a, b]) => `${a} = ${b}`).join(' ')} )${rowTail}`);
-        } else if (row.length) {
-          lines.push(...nestedRowLines(row, inner, rowTail));
-        } else {
-          lines.push(`${inner}( )${rowTail}`);
-        }
+        const one = row.every(([, x]) => typeof x === 'string') ? `${inner}${rowText(row)}${rowTail}` : null;
+        if (one !== null && one.length <= MAX_LINE) lines.push(one);
+        else lines.push(...nestedRowLines(row, inner, rowTail));
       });
     }
   });
@@ -411,9 +410,9 @@ function seedTable(attr) {
     rows.forEach((r, i) => {
       const tail = i === rows.length - 1 ? '.' : '';
       const rowTail = tail ? ' ).' : '';
-      const one = `        ( ${r.map(([n, v]) => `${n} = ${v}`).join(' ')} )${rowTail}`;
+      const one = `        ${rowText(r)}${rowTail}`;
       // an all-scalar row on one line only while it fits, else one field per line
-      if (r.every(([, v]) => typeof v === 'string') && (!r.length || one.length <= MAX_LINE)) lines.push(one);
+      if (r.every(([, v]) => typeof v === 'string') && one.length <= MAX_LINE) lines.push(one);
       else lines.push(...nestedRowLines(r, '        ', rowTail));
     });
     return lines;

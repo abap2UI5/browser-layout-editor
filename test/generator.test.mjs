@@ -195,6 +195,18 @@ test('a wide row of a table with a nested table is split field by field, as any 
   }
 });
 
+test('a row that sets nothing is ( ), next to a table field and inside one', () => {
+  const d = createDesign();
+  d.attributes = [{
+    name: 'items', type: 'table',
+    fields: [{ name: 'A', type: 'string' }, { name: 'KIDS', type: 'table', fields: [{ name: 'K', type: 'string' }, { name: 'SUB', type: 'table', fields: [{ name: 'S', type: 'int' }] }] }],
+    rows: [{ KIDS: [{ SUB: [{ S: '1' }, { S: '' }] }, {}] }, {}],
+  }];
+  const src = generateClass(d);
+  assert.ok(!src.includes('(  )'), src);
+  assert.match(src, /\n {12}\( \) \) \)\n {8}\( \) \)\.\n/);
+});
+
 test('the zip is a zip', () => {
   const files = abapGitFiles(kitchenSink());
   const bytes = zip(files);
