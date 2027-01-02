@@ -1024,7 +1024,9 @@ export function validate(design) {
     if (c && c.input && !rowContext(design, n.id)) {
       const v = n.props[c.input];
       const wired = (v && (v.m === 'b' || v.m === 'x')) || Object.values(n.events || {}).some(Boolean);
-      if (!wired) issues.push({ level: 'info', text: `${n.type}: what the user enters goes nowhere - bind ${c.input} to an attribute (or name an event)`, node: n.id, prop: c.input, fix: { kind: 'bindNew', node: n.id, prop: c.input, label: 'Bind to a new attribute' } });
+      const def = c.props && c.props[c.input];
+      if (!wired && def && def.texts) issues.push({ level: 'info', text: `${n.type}: what the user selects goes nowhere - ${c.input} takes a list of texts, which no attribute of the Data tab is`, node: n.id, prop: c.input });
+      else if (!wired) issues.push({ level: 'info', text: `${n.type}: what the user enters goes nowhere - bind ${c.input} to an attribute (or name an event)`, node: n.id, prop: c.input, fix: { kind: 'bindNew', node: n.id, prop: c.input, label: 'Bind to a new attribute' } });
     }
     if (parent && !CONTROLS[n.type] && n.type !== 'mvc:View') {
       issues.push({ level: 'info', text: `${n.type} is not in the palette - not checked against UI5 1.71`, node: n.id });
@@ -1090,7 +1092,8 @@ const READS_TEXT = ['ProgressIndicator.percentValue', 'StepInput.value', 'StepIn
 // Does property `p` of a `type` take the `values` the model has for it,
 // those of an attribute or a field of `attrType`? Null when it does, else
 // { level, kind: type|long|empty|value, count, text }: the type does not fit
-// (`long`: a decimal too long to be sent as a number), or
+// (`long`: a decimal too long to be sent as a number, `texts`: a list is
+// wanted), or
 // `count` of the values are empty or wrong (`text`: the first of them)
 function checkBound(type, p, def, attrType, values) {
   const text = ['string', 'date', 'time'].includes(attrType);
@@ -1107,6 +1110,7 @@ function checkBound(type, p, def, attrType, values) {
   if (empty) return { level: 'error', kind: 'empty', count: empty };
   const wrong = text ? set.map((v) => checkStatic(def, v)).filter(Boolean) : [];
   if (wrong.length) return { level: 'error', kind: 'value', count: wrong.length, text: wrong[0] };
+  if (def.texts) return { level: 'warning', kind: 'texts' };
   return attributeFits(def, attrType) ? null : { level: 'warning', kind: 'type' };
 }
 
@@ -1114,6 +1118,7 @@ function checkBound(type, p, def, attrType, values) {
 function boundText(type, p, def, e, said) {
   if (e.kind === 'type') return `${type}.${p} is ${def.type}, ${said.type}${e.level === 'error' ? ' - UI5 fails the view on it' : ''}`;
   if (e.kind === 'long') return `${type}.${p} is ${def.type}, ${said.type}, and a decimal of more than 15 digits is sent as a text - UI5 fails the view on it`;
+  if (e.kind === 'texts') return `${type}.${p} takes a list, ${said.type}: UI5 makes one entry of it, and what the user selects does not come back`;
   const sep = said[e.kind].startsWith('is ') ? ' ' : ': ';
   if (e.kind === 'empty') return `${type}.${p}${sep}${said.empty} - UI5 fails the view on an empty ${p}${oneOf(def)}`;
   return `${type}.${p}${sep}${said.value}: ${e.text} - UI5 fails the view on it`;

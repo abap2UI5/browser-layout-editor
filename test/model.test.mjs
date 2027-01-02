@@ -719,6 +719,12 @@ test('a bound value is held to the property as UI5 does: each of these failed th
   assert.deepEqual(bound('width', 'string', ''), []);
   assert.deepEqual(bound('maxLines', 'decimal', '2.5'), ['error']);
   assert.deepEqual(bound('maxLines', 'decimal', '2'), ['warning']);
+  // a list of keys: a text bound to it is one key, and an array the user
+  // selects never gets into it - so no fix offers that binding
+  text.type = 'MultiComboBox';
+  text.props = {};
+  assert.equal(validate(d).find((i) => i.node === text.id).fix, undefined);
+  assert.deepEqual(bound('selectedKeys', 'string', 'A,B'), ['warning']);
 });
 
 test('the children of a tree without the field are no empty values: UI5 takes its default', () => {

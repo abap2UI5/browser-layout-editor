@@ -54,7 +54,8 @@ const altStr = { type: 'string', altAgg: true };
 const en = (values) => ({ type: 'enum', values });
 // `pattern`: what a text with a form of its own has to match - UI5 fails the
 // view on anything else (`list`: the property takes an array, which the view
-// writes with commas and no attribute of the class is)
+// writes with commas and no attribute of the class is; `texts`: an array of
+// texts - UI5 makes one entry of a text bound to it)
 const SPAN = /^([Xx][Ll]([1-9]|1[0-2]))? ?([Ll]([1-9]|1[0-2]))? ?([Mm]([1-9]|1[0-2]))? ?([Ss]([1-9]|1[0-2]))?$/;
 const SHRINK_RATIO = /^\d+(\.\d)?:\d+(\.\d)?:\d+(\.\d)?$/;
 const SCREEN_WIDTH = /^(phone|tablet|desktop|x?x?small|medium|x?x?large|\d+(\.\d+)?(px|em|rem)|)$/i;
@@ -442,7 +443,7 @@ export const CONTROLS = {
   'core:Item': { category: 'Parts', props: { key: str, text: str, enabled: bool }, init: { props: { key: 'KEY', text: 'Item' } } },
   MultiComboBox: { input: 'selectedKeys',
     category: 'Input',
-    props: { selectedKeys: { type: 'string', loose: true, hint: 'A,B - the keys, comma-separated', sample: 'A,B' }, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool },
+    props: { selectedKeys: { type: 'string', loose: true, hint: 'A,B - the keys, comma-separated', sample: 'A,B', texts: true }, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool },
     events: ['selectionChange', 'selectionFinish'],
     aggs: { items: { allow: ['core:Item'], bindable: true } },
     defaultAgg: 'items',
