@@ -131,7 +131,7 @@ function withStore(fn) {
   const was = { localStorage: globalThis.localStorage, document: globalThis.document, setTimeout: globalThis.setTimeout };
   // a toast's 20 seconds must not keep the test run waiting
   globalThis.setTimeout = (...args) => was.setTimeout(...args).unref();
-  globalThis.document = { getElementById: () => null, querySelector: () => ({ replaceChildren() {}, classList: { add() {}, remove() {} }, setAttribute() {} }), createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }), createTextNode: (t) => t };
+  globalThis.document = { getElementById: () => null, querySelector: (q) => (/^dialog/.test(q) ? null : { replaceChildren() {}, classList: { add() {}, remove() {} }, setAttribute() {} }), createElement: () => ({ append() {}, setAttribute() {}, addEventListener() {} }), createTextNode: (t) => t };
   globalThis.Node ??= class {};
   globalThis.localStorage = {
     getItem: (k) => store.get(k) ?? null,
