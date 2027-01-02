@@ -270,6 +270,23 @@ test('a static value UI5 cannot take is said: a size or an enum fails the view, 
   assert.deepEqual(['Error', 'Indication03', 'Good'].map((v) => one('ObjectStatus', 'state', v)), [0, 0, 1]);
 });
 
+test('the checks walk a large view a few times, not once per control and attribute', () => {
+  const d = createDesign();
+  const fields = Array.from({ length: 60 }, (_, i) => ({ name: `F${i}`, type: 'string' }));
+  d.attributes = Array.from({ length: 30 }, (_, i) => ({ name: `v_${i}`, type: 'string', value: '' }));
+  d.attributes.push({ name: 't_rows', type: 'table', fields, rows: [{}] });
+  const list = createNode('Table');
+  d.root.aggs.content = [list];
+  bindListToTable(d, list.id, 'items', 't_rows');
+  // every walk of the tree starts by reading the root's aggregations
+  let walks = 0;
+  const { aggs } = d.root;
+  Object.defineProperty(d.root, 'aggs', { get: () => { walks += 1; return aggs; } });
+  const issues = validate(d);
+  assert.equal(issues.filter((i) => i.fix?.kind === 'removeAttribute').length, 30);
+  assert.ok(walks < 20, `${walks} walks`);
+});
+
 test('the rows of a grid table come from its binding: nothing is dropped into them', () => {
   const d = createDesign();
   const grid = createNode('table:Table');

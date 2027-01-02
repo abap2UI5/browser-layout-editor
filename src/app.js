@@ -138,7 +138,7 @@ function renderAll(opts = {}) {
   // the cost of every keystroke otherwise
   if (state.panel === 'layers') renderLayers();
   // keep the input being typed into: re-rendering its panel would drop it
-  if (!opts.keepFocus || !$('#inspector').contains(document.activeElement)) renderInspector();
+  if (!opts.keepFocus || !$('#inspector').contains(document.activeElement)) renderProperties();
   if (state.panel === 'data' && (!opts.keepFocus || !$('#dataPanel').contains(document.activeElement))) renderData();
   renderIssues();
   renderCrumbs();
@@ -172,6 +172,19 @@ function reflectMode() {
   $('#btnRedo').disabled = trying || !state.redo.length;
 }
 
+
+// The properties of another control have other fields: where the focus was in
+// one that is gone, it stays in the panel - on the panel itself, so Tab goes
+// to its first field and the keys still act on the selection - and is not
+// back at the top of the page, a dozen tabs away
+function renderProperties() {
+  const box = $('#inspector');
+  const had = box.contains(document.activeElement);
+  renderInspector();
+  if (!had || box.contains(document.activeElement)) return;
+  box.tabIndex = -1;
+  box.focus({ preventScroll: true });
+}
 
 // the tab of the drawer that just opened shows the design as it is now
 function renderPanel() {
@@ -377,7 +390,7 @@ on('panel', renderPanel);
 const leaveTry = () => { if (tryMode()) $('[data-mode="design"]').click(); };
 on('select', (opts) => {
   if (state.panel === 'layers') renderLayers();
-  renderInspector();
+  renderProperties();
   renderCrumbs();
   renderInsertTarget();
   highlightCode(!opts.fromCode);

@@ -275,6 +275,17 @@ export function findNode(root, id) {
   return hit;
 }
 
+// findNode( ) for a pass that asks for many nodes of one tree: the tree is
+// walked once - good until the tree changes (`index` is left out)
+function nodeFinder(root) {
+  const hits = new Map();
+  walk(root, (node, parent, agg) => {
+    if (!hits.has(node.id)) hits.set(node.id, { node, parent, agg });
+    return true;
+  });
+  return (id) => hits.get(id) || null;
+}
+
 export function isAncestor(root, ancestorId, id) {
   const a = findNode(root, ancestorId);
   if (!a) return false;
@@ -592,7 +603,7 @@ function bindingPath(text) {
 // in: { table, field, arr }, `field` where the rows are those of a table
 // field of the row above; null when nothing repeats it. `inner`: the
 // aggregation of the node the question came up from
-function listAround(design, hit, inner) {
+function listAround(design, hit, inner, find) {
   // the aggregation itself, or the one its templates are for (a grid
   // table's columns hold the templates of its rows - in `template` alone:
   // the column itself, its label or its width, is there once)
@@ -607,7 +618,7 @@ function listAround(design, hit, inner) {
   // rows of a table field of the row above (a list inside a list)
   const fieldName = binding.m === 'f' ? binding.v : path;
   if (fieldName && !fieldName.startsWith('/')) {
-    const outer = rowContext(design, hit.parent.id);
+    const outer = rowContext(design, hit.parent.id, find);
     const field = outer && outer.fields.find((f) => f.name === fieldName);
     if (field && field.type === 'table') return { table: field, field: fieldName, arr: binding.arr };
   }
@@ -616,11 +627,11 @@ function listAround(design, hit, inner) {
 
 // The table attribute an aggregation's rows come from, for the node whose
 // properties may then use `f` (field) values: the nearest bound aggregation
-// above it
-export function rowContext(design, id) {
+// above it. `find`: nodeFinder( ) of the tree, where many nodes are asked for
+export function rowContext(design, id, find = (x) => findNode(design.root, x)) {
   let inner = null;
-  for (let hit = findNode(design.root, id); hit && hit.parent; hit = findNode(design.root, hit.parent.id)) {
-    const list = listAround(design, hit, inner);
+  for (let hit = find(id); hit && hit.parent; hit = find(hit.parent.id)) {
+    const list = listAround(design, hit, inner, find);
     if (list) return list.table;
     inner = hit.agg;
   }
@@ -631,12 +642,12 @@ export function rowContext(design, id) {
 // rowContext( ) names: of the table attribute, of a table field in every
 // row above it, and for a tree of every level of its children. A field a
 // child does not have is undefined there, as it is for UI5
-export function contextRows(design, id) {
+export function contextRows(design, id, find = (x) => findNode(design.root, x)) {
   let inner = null;
-  for (let hit = findNode(design.root, id); hit && hit.parent; hit = findNode(design.root, hit.parent.id)) {
-    const list = listAround(design, hit, inner);
+  for (let hit = find(id); hit && hit.parent; hit = find(hit.parent.id)) {
+    const list = listAround(design, hit, inner, find);
     if (list) {
-      const rows = list.field ? contextRows(design, hit.parent.id).flatMap((r) => r[list.field] || []) : jsRows(list.table.fields, list.table.rows);
+      const rows = list.field ? contextRows(design, hit.parent.id, find).flatMap((r) => r[list.field] || []) : jsRows(list.table.fields, list.table.rows);
       const below = (some) => some.flatMap((r) => [r, ...below(Array.isArray(r[list.arr]) ? r[list.arr] : [])]);
       return list.arr ? below(rows) : rows;
     }
@@ -921,8 +932,25 @@ export function validate(design) {
     if (clash) issues.push({ level: 'error', text: `Attribute ${a.name} has the name of the row type of ${rowType(clash.attr, clash.path)} - rename one` });
   }
   const attrByName = new Map(design.attributes.map((a) => [a.name, a]));
+  const find = nodeFinder(design.root);
+  // what the view binds and the expressions it holds, collected once: the
+  // attributes ask for it one by one
+  const bound = new Set();
+  const expressions = [];
+  walk(design.root, (n) => {
+    for (const v of Object.values(n.props || {})) {
+      if (v && v.m === 'b') bound.add(v.v);
+      else if (v && v.m === 'x' && typeof v.v === 'string') expressions.push(v.v);
+    }
+    return true;
+  });
+  const isUsed = (name) => {
+    if (bound.has(name)) return true;
+    const re = pathPattern(name);
+    return expressions.some((x) => x.match(re));
+  };
   for (const a of design.attributes) {
-    if (own(a) && !attributeUsage(design, a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
+    if (own(a) && !isUsed(a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
     const rowValues = (fields, rows, where) => (rows || []).flatMap((r) => fields.flatMap((f) => (f.type === 'table'
       ? rowValues(f.fields || [], r[f.name], `${where}-${f.name}`)
       : [[f.type, r[f.name], `${where}-${f.name}`]])));
@@ -971,7 +999,7 @@ export function validate(design) {
         }
       }
       if (v.m === 'f') {
-        const ctx = rowContext(design, n.id);
+        const ctx = rowContext(design, n.id, find);
         const field = ctx && ctx.fields.find((f) => f.name === v.v);
         const isAgg = bindableAggs(n).includes(p);
         if (!ctx) issues.push({ level: 'error', text: `${n.type}.${p} uses field ${v.v} outside a bound list`, node: n.id });
@@ -980,7 +1008,7 @@ export function validate(design) {
         else if (!isAgg && field.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table field ${v.v} - a property takes a single value`, node: n.id });
         else {
           const pd = nodeDef && nodeDef.props && nodeDef.props[p];
-          const found = pd && !isAgg ? checkBound(n.type, p, pd, field.type, contextRows(design, n.id).map((r) => r[v.v])) : null;
+          const found = pd && !isAgg ? checkBound(n.type, p, pd, field.type, contextRows(design, n.id, find).map((r) => r[v.v])) : null;
           // a flag in a text shows as true or false: what binding a list
           // to a table with one makes, and no problem of the view
           const e = found && !(field.type === 'bool' && found.level === 'warning') ? found : null;
@@ -1003,7 +1031,7 @@ export function validate(design) {
         // a template built from the fields replaces columns built by hand,
         // and needs a table to build from: offered only where neither stands
         // in its way
-        const ctx = b.m === 'f' ? rowContext(design, n.id) : null;
+        const ctx = b.m === 'f' ? rowContext(design, n.id, find) : null;
         const source = b.m === 'b' ? attrByName.get(b.v) : ctx && ctx.fields.find((f) => f.name === b.v);
         const fromTable = source && source.type === 'table';
         const ownColumns = n.type === 'Table' && (n.aggs.columns || []).length > 0;
@@ -1021,7 +1049,7 @@ export function validate(design) {
       }
     }
     const c = getControl(n.type);
-    if (c && c.input && !rowContext(design, n.id)) {
+    if (c && c.input && !rowContext(design, n.id, find)) {
       const v = n.props[c.input];
       const wired = (v && (v.m === 'b' || v.m === 'x')) || Object.values(n.events || {}).some(Boolean);
       const def = c.props && c.props[c.input];

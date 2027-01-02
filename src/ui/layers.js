@@ -14,10 +14,11 @@ function filtered() {
   const q = (state.layersFilter || '').trim().toLowerCase();
   if (!q) return null;
   const show = new Set(['root']);
-  walk(state.design.root, (n) => {
+  const above = new Map();
+  walk(state.design.root, (n, parent) => {
+    above.set(n, parent);
     if (n.id !== 'root' && `${n.type} ${nodeLabel(n)}`.toLowerCase().includes(q)) {
-      show.add(n.id);
-      for (const a of ancestors(n.id)) show.add(a.id);
+      for (let a = n; a && !show.has(a.id); a = above.get(a)) show.add(a.id);
     }
     return true;
   });
