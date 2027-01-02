@@ -487,6 +487,59 @@ ENDCLASS.`, attrs);
   assert.deepEqual(notes, ['n: its value is not a literal, the sample value stays empty', 't_rows-A: not a literal, left empty']);
 });
 
+test('seeds: rows added one by one, work areas that keep their fields, no row of an event or a loop', () => {
+  const table = '    TYPES: BEGIN OF ty_s, a TYPE string, b TYPE i, END OF ty_s.\n    DATA t_rows TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.\n';
+  const read = (init, more = '') => {
+    const src = appClass(table, '', (init ? `  METHOD model_init.\n${init}\n  ENDMETHOD.\n` : '') + more);
+    const { attributes } = readPublicSection(src);
+    const notes = readSeeds(src, attributes);
+    return { rows: attributes[0].rows, notes };
+  };
+  assert.deepEqual(read('APPEND VALUE #( a = `1` b = 1 ) TO t_rows.\nINSERT VALUE ty_s( a = `2` ) INTO TABLE me->t_rows.'), { rows: [{ A: '1', B: '1' }, { A: '2' }], notes: [] });
+  // after the VALUE #( ): the first rows are not dropped for the added one
+  assert.deepEqual(read('t_rows = VALUE #( ( a = `1` ) ).\nls-a = `2`.\nAPPEND ls TO t_rows.').rows, [{ A: '1' }, { A: '2' }]);
+  // ABAP clears no work area on its own; INSERT adds as APPEND does, and VALUE fills one in one go
+  assert.deepEqual(read('ls-a = `1`.\nls-b = 1.\nAPPEND ls TO t_rows.\nls-b = 2.\nINSERT ls INTO TABLE t_rows.\nCLEAR: ls.\nls-b = 3.\nAPPEND ls TO t_rows.\nls = VALUE #( a = `4` ).\nAPPEND ls TO t_rows.').rows,
+    [{ A: '1', B: '1' }, { A: '1', B: '2' }, { B: '3' }, { A: '4' }]);
+  const loop = read('DO 3 TIMES.\n  APPEND VALUE #( b = 1 ) TO t_rows.\nENDDO.');
+  assert.deepEqual(loop, { rows: [], notes: ['t_rows: a loop adds rows to it, they are left out'] });
+  // what an event adds is not what the app starts with
+  const event = '  METHOD on_event.\n    APPEND VALUE #( a = `9` ) TO t_rows.\n    ls-a = `8`.\n    APPEND ls TO t_rows.\n  ENDMETHOD.\n';
+  assert.deepEqual(read('', `  METHOD on_init.\n    t_rows = VALUE #( ( a = \`1\` ) ).\n  ENDMETHOD.\n${event}`).rows, [{ A: '1' }]);
+  // a parameter of a call in a row is no field of the row
+  assert.deepEqual(read('t_rows = VALUE #( ( a = text( n = `x` b = 3 ) ) ( a = `q` b = 2 ) ).'), { rows: [{}, { A: 'q', B: '2' }], notes: ['t_rows-A: not a literal, left empty'] });
+});
+
+test('blanks in a VALUE of the public section stay, and 7.02 is told from a chained DATA: too', () => {
+  const pub = readPublicSection(appClass('    DATA  title   TYPE string\n      VALUE `a   b`   READ-ONLY.', ''));
+  assert.deepEqual(pub.attributes.map((a) => [a.name, a.value]), [['title', 'a   b']]);
+  const src = (data, pubs = '') => fromClass(appClass(pubs, `    ${data}\n${viewHead.replace('DATA(view)', 'view')}\n    client->view_display( view->stringify( ) ).`), createDesign()).release;
+  assert.equal(src('DATA: lv_x TYPE i,\n          view TYPE REF TO z2ui5_cl_ui5_view_builder.'), '702');
+  assert.equal(src('DATA view TYPE REF TO z2ui5_cl_ui5_view_builder.', '    DATA t TYPE STANDARD TABLE OF string WITH EMPTY KEY.'), '', '7.02 has no EMPTY KEY');
+});
+
+test('ABAP in capitals, me->client, and the view under another prefix are read as what they are', () => {
+  const src = appClass('    DATA NAME TYPE STRING.', `${viewHead.replace(' ).', '')}
+            )->TAG( N = \`Input\`
+                )->A( N = \`value\`  V = CLIENT->_BIND( NAME )
+                )->A( N = \`submit\` V = CLIENT->_EVENT( VAL = \`SAVE\` )
+            )->TAG( \`Text\`
+                )->A( N = \`text\` V = me->client->_bind( name ) ).
+    client->view_display( view->stringify( ) ).`);
+  const d = fromClass(src, createDesign());
+  assert.deepEqual(classReport().kept, []);
+  const [input, text] = d.root.aggs.content;
+  assert.deepEqual(input.props.value, text.props.text);
+  assert.equal(input.props.value.m, 'b');
+  assert.equal(input.events.submit, 'SAVE');
+  const root = (view) => fromClass(appClass('', `    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( )->${view} ).\n    client->view_display( view->stringify( ) ).`), createDesign());
+  for (const view of [
+    'ele( `mvc:View` )->a( n = `xmlns` v = `sap.m` )->a( n = `xmlns:mvc` v = `sap.ui.core.mvc` )->tag( `Button`',
+    'ele( `View` )->a( n = `xmlns` v = `sap.ui.core.mvc` )->a( n = `xmlns:m` v = `sap.m` )->tag( n = `Button` ns = `m`',
+  ]) assert.deepEqual(root(view).root.aggs.content.map((n) => n.type), ['Button'], view);
+  assert.throws(() => root('ele( `core:FragmentDefinition` )->a( n = `xmlns:core` v = `sap.ui.core` )->tag( `Button`'), /builds core:FragmentDefinition, not an mvc:View/);
+});
+
 test('where a class may come from', () => {
   const here = 'https://abap2ui5.github.io/browser-layout-editor/index.html';
   assert.equal(sourceUrl('https://raw.githubusercontent.com/abap2UI5/samples/main/src/z2ui5_cl_smp_app_493.clas.abap', here), 'https://raw.githubusercontent.com/abap2UI5/samples/main/src/z2ui5_cl_smp_app_493.clas.abap');

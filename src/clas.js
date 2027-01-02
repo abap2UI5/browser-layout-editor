@@ -405,7 +405,9 @@ function apply(cursor, method, args) {
     const name = (args.n || args.positional || {}).text;
     if (name === undefined) return { ok: false, why: 'An element is added under a name that is not a literal.' };
     if (args.ns && args.ns.text === undefined) return { ok: false, why: 'A namespace prefix is not a literal.' };
-    const node = { name, ns: args.ns ? args.ns.text : '', attrs: [], children: [], parent: cursor };
+    // `mvc:View` without ns: the builder writes the name as it is
+    const colon = args.ns ? -1 : name.indexOf(':');
+    const node = { name: name.slice(colon + 1), ns: args.ns ? args.ns.text : name.slice(0, Math.max(colon, 0)), attrs: [], children: [], parent: cursor };
     cursor.children.push(node);
     return { ok: true, cursor: method === 'ele' ? node : cursor };
   }
@@ -456,7 +458,7 @@ function attrValue(attr) {
   if (attr.text !== undefined) return { xml: attr.key === 't' ? escapeBindingLiteral(attr.text) : attr.text };
   // an event of a name the editor gives one (A-Z, 0-9, _): any other - `back`,
   // `BtnSave` - is the class's own, and kept as the ABAP it is
-  const ev = /^client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/.exec(raw);
+  const ev = /^(?:me->)?client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/i.exec(raw);
   if (ev) return checkEventName(literalText(ev[1])) ? null : { event: literalText(ev[1]) };
   const bind = bindPath(raw);
   if (bind) return { xml: `{${bind}}` };
@@ -521,12 +523,12 @@ function templateText(body) {
 // call as older classes spell it -> /S/F when `bare` is allowed; null for
 // every other call
 function bindPath(expr, bare = false) {
-  const m = /^client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/s.exec(expr);
+  const m = /^(?:me->)?client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/is.exec(expr);
   if (!m) return null;
   const inner = m[2];
   let name = null;
-  let isBare = m[1] === '_path';
-  if (/^(me->)?\w+(-\w+)*$/.test(inner)) name = inner;
+  let isBare = /^_path$/i.test(m[1] || '');
+  if (/^(me->)?\w+(-\w+)*$/i.test(inner)) name = inner;
   else {
     const named = /^val\s*=\s*((?:me->)?\w+(?:-\w+)*)(\s+path\s*=\s*abap_true)?$/i.exec(inner);
     if (!named) return null;
@@ -752,7 +754,7 @@ export function readPublicSection(source) {
     const pragmas = [...mask.slice(st.start, st.end).matchAll(/##\w+(\[\w*\])?/g)].map((m) => [st.start + m.index, st.start + m.index + m[0].length]);
     let text = '';
     for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' || pragmas.some(([a, b]) => i >= a && i < b) ? ' ' : source[i];
-    text = text.replace(/\s+/g, ' ').replace(/ \.$/, '.').trim();
+    text = oneLine(text).replace(/ \.$/, '.');
     const types = elementsOf(text, 'TYPES');
     if (types) {
       for (const el of types) {
@@ -889,42 +891,77 @@ export function readSeeds(source, attributes) {
   const notes = [];
   // the 7.02 form of the rows: fields set on a work area, the work area
   // APPENDed to the table (or to a table field of an outer work area),
-  // CLEARed for the next row - kept as operands until the APPEND to the
-  // attribute says which fields, and so which types, they are
+  // CLEARed for the next row (one that is not keeps its fields, as ABAP
+  // does) - kept as operands until the APPEND to the attribute says which
+  // fields, and so which types, they are
   const work = new Map();
   const workArea = (name) => { if (!work.has(name)) work.set(name, {}); return work.get(name); };
+  // rows added one by one belong to what the app starts with in model_init,
+  // or in the method that fills the table - an event that adds a row does not
+  let method = 1;
+  const startsWith = (attr) => (attr.seeded ? attr.seeded === method : !!init);
+  // how many loops are open: what one adds is no row of literals
+  let loops = 0;
+  const looped = new Set();
+  const inLoop = (attr) => {
+    if (loops && !looped.has(attr)) { looped.add(attr); notes.push(`${attr.name}: a loop adds rows to it, they are left out`); }
+    return loops > 0;
+  };
   for (const st of statementsOf(mask, from, to)) {
     const text = mask.slice(st.start, st.end);
+    if (/^\s*METHOD\s/i.test(text)) { method += 1; loops = 0; continue; }
+    if (/^\s*(LOOP|DO|WHILE)\b/i.test(text)) { loops += 1; continue; }
+    if (/^\s*(ENDLOOP|ENDDO|ENDWHILE)\b/i.test(text)) { loops -= 1; continue; }
     const field = /^\s*(\w+)-(\w+)\s*=(?!=)/.exec(text);
     if (field && !byName.has(field[1].toLowerCase())) {
       workArea(field[1].toLowerCase())[field[2].toUpperCase()] = source.slice(st.start + field[0].length, st.end - 1);
       continue;
     }
-    const append = /^\s*APPEND\s+(\w+)\s+TO\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
+    // APPEND VALUE #( a = 1 ) TO t_rows, INSERT ... INTO TABLE t_rows
+    const added = /^\s*(?:APPEND\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+TO|INSERT\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+INTO\s+TABLE)\s+(?:me->)?(\w+)\s*\.$/i.exec(text);
+    if (added) {
+      const attr = byName.get(added[3].toLowerCase());
+      if (attr && attr.type === 'table' && startsWith(attr) && !inLoop(attr)) {
+        const open = text.indexOf('(');
+        const abap = `VALUE #( ${source.slice(st.start + open, st.start + open + (added[1] || added[2]).length)} )`;
+        attr.rows.push(...(valueRows(maskSource(abap), abap, 0, abap.length, attr.fields, attr.name, notes) || []));
+      }
+      continue;
+    }
+    const append = /^\s*(?:APPEND\s+(\w+)\s+TO|INSERT\s+(\w+)\s+INTO\s+TABLE)\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
     if (append) {
+      const insert = !append[1];
+      append.splice(1, 2, append[1] || append[2]);
       const row = workArea(append[1].toLowerCase());
       const target = append[2].toLowerCase();
       const attr = byName.get(target);
       if (attr && !append[3] && attr.type === 'table') {
-        if (!attr.appended) { attr.rows = []; attr.appended = true; }
-        attr.rows.push(workRow(row, attr.fields, attr.name, notes));
+        if ((startsWith(attr) || (!attr.seeded && !insert)) && !inLoop(attr)) attr.rows.push(workRow(row, attr.fields, attr.name, notes));
       } else if (!attr && append[3]) {
         const outer = workArea(target);
         const key = append[3].toUpperCase();
         if (!Array.isArray(outer[key])) outer[key] = [];
-        outer[key].push(row);
+        outer[key].push(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v])));
       }
-      work.set(append[1].toLowerCase(), {});
       continue;
     }
-    const clear = /^\s*CLEAR\s+(\w+)\s*\.$/i.exec(text);
-    if (clear && !byName.has(clear[1].toLowerCase())) { work.set(clear[1].toLowerCase(), {}); continue; }
-    const m = /^\s*(?:me->)?(\w+)\s*=(?!=)/.exec(text);
+    const clear = /^\s*CLEAR\b\s*:?([\w\s,-]+)\.$/i.exec(text);
+    if (clear) {
+      for (const [area, part] of clear[1].split(',').map((c) => c.trim().split('-'))) {
+        if (byName.has(area.toLowerCase())) continue;
+        if (part) delete workArea(area.toLowerCase())[part.toUpperCase()];
+        else work.set(area.toLowerCase(), {});
+      }
+      continue;
+    }
+    const m = /^\s*(?:me->|DATA\(\s*)?(\w+)(?:\s*\))?\s*=(?!=)/i.exec(text);
     if (!m) continue;
     const attr = byName.get(m[1].toLowerCase());
-    if (!attr || attr.seeded) continue;
     const valueAt = st.start + m[0].length;
     const valueEnd = st.end - 1;
+    // a work area filled in one go: ls_row = VALUE #( a = 1 b = `x` )
+    if (!attr) { work.set(m[1].toLowerCase(), operandsOf(mask, source, valueAt, valueEnd)); continue; }
+    if (attr.seeded) continue;
     if (attr.type !== 'table') {
       const v = seedValue(attr.type, source.slice(valueAt, valueEnd));
       if (v === undefined) notes.push(`${attr.name}: its value is not a literal, the sample value stays empty`);
@@ -933,10 +970,22 @@ export function readSeeds(source, attributes) {
       const rows = valueRows(mask, source, valueAt, valueEnd, attr.fields, attr.name, notes);
       if (rows) attr.rows = rows;
     }
-    attr.seeded = true;
+    attr.seeded = method;
   }
-  for (const a of attributes) { delete a.seeded; delete a.appended; }
+  for (const a of attributes) delete a.seeded;
   return notes;
+}
+
+// the operands of a VALUE #( a = 1 b = `x` ) by field, {} for any other ABAP
+function operandsOf(mask, source, from, to) {
+  const out = {};
+  const head = /^\s*VALUE\s+(?:#|\w+)\s*\(/i.exec(mask.slice(from, to));
+  if (!head) return out;
+  const close = closingParen(mask, from + head[0].length - 1, to);
+  const a = from + head[0].length;
+  const marks = [...mask.slice(a, close).matchAll(/\s(\w+)\s*=(?![=>])/g)].filter((m) => !/\([^)]*$/.test(flat(mask.slice(a, a + m.index))));
+  marks.forEach((m, i) => { out[m[1].toUpperCase()] = source.slice(a + m.index + m[0].length, i + 1 < marks.length ? a + marks[i + 1].index : close); });
+  return out;
 }
 
 // a work area of the 7.02 form (field -> operand, or -> the work areas
@@ -957,6 +1006,13 @@ function workRow(area, fields, where, notes) {
     else row[name] = v;
   }
   return row;
+}
+
+// a piece of the mask without the parentheses that are closed in it
+function flat(mask) {
+  let out = mask;
+  for (let was = ''; was !== out;) { was = out; out = out.replace(/\([^()]*\)/g, ''); }
+  return out;
 }
 
 // VALUE #( ( a = 1 b = `x` ) ( ... ) ) -> rows; a field that is itself a
@@ -1000,8 +1056,9 @@ function valueRows(mask, source, from, to, fields, where, notes) {
         if (field && field.type === 'table') row[fieldName] = valueRows(mask, source, p, end, field.fields || [], `${where}-${fieldName}`, notes) || [];
         else notes.push(`${where}-${fieldName}: not a table field, its value is left out`);
       } else {
-        // the operand runs up to the next `name =` at this level or the end
-        const next = /\s\w+\s*=(?![=>])/.exec(mask.slice(p, b));
+        // the operand runs up to the next `name =` at this level - not one
+        // in the parentheses of a call - or the end
+        const next = [...mask.slice(p, b).matchAll(/\s\w+\s*=(?![=>])/g)].find((m) => !/\([^)]*$/.test(flat(mask.slice(p, p + m.index))));
         end = next ? p + next.index : b;
         if (field && field.type !== 'table') {
           const v = seedValue(field.type, source.slice(p, end));
@@ -1024,7 +1081,10 @@ export function fromClass(source, base) {
   const src = String(source).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const chain = readViewChain(src);
   if (!chain.ok) throw new Error(chain.why);
-  if (chain.root.name !== 'View' || chain.root.ns !== 'mvc') throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
+  const { root } = chain;
+  // whatever prefix the class gave sap.ui.core.mvc - none, when it is the default
+  const viewNs = (root.attrs.find((a) => a.name === (root.ns ? `xmlns:${root.ns}` : 'xmlns')) || {}).text;
+  if (root.name !== 'View' || (root.ns !== 'mvc' && viewNs !== 'sap.ui.core.mvc')) throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
   const pub = readPublicSection(src);
   if (!pub) throw new Error('No class definition with a PUBLIC SECTION in this source.');
   const masked = maskSource(src);
@@ -1033,9 +1093,9 @@ export function fromClass(source, base) {
   // the description is the abapGit sidecar's, which a .clas.abap does not carry
   design.description = '';
   design.attributes = pub.attributes;
-  // a class without inline declarations that declares its builder is
-  // the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
-  design.release = /\bDATA\s+\w+\s+TYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\bDATA\s*\(/i.test(masked) ? '702' : '';
+  // a class without inline declarations (and constructor expressions, and
+  // empty keys) that declares its builder is the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
+  design.release = /\bDATA\b[^.]*\sTYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\b(?:DATA|FINAL)\s*\(|#\s*\(|\bEMPTY\s+KEY\b/i.test(masked) ? '702' : '';
   const seedNotes = readSeeds(src, design.attributes);
   const dropped = [];
   const raws = [];
