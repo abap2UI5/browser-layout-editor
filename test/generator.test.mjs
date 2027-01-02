@@ -179,6 +179,27 @@ test('a long text is split so no line passes 255 characters', () => {
   }
 });
 
+// 7.02 compiles no statement of some hundred && operands, and a text takes
+// two for every line break there
+test('a text of many lines is set in several statements, and read back as the text it was', async () => {
+  const { fromClass, generateClassSource } = await import('../src/clas.js');
+  const { previewModel } = await import('../src/model.js');
+  const lines = Array.from({ length: 150 }, (_, i) => `line ${i + 1}`).join('\n');
+  for (const [release, text] of [['', 'several words '.repeat(1500)], ['702', lines], ['702', `${lines}\n`.repeat(3)]]) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 'note', type: 'string', value: text }];
+    if (release) d.attributes.push({ name: 't_notes', type: 'table', fields: [{ name: 'BODY', type: 'string' }, { name: 'N', type: 'int' }], rows: [{ BODY: text, N: '1' }, { BODY: 'short', N: '2' }] });
+    const src = generateClass(d);
+    const init = src.slice(src.indexOf('METHOD model_init.')).replace(/`(?:[^`]|``)*`/g, '``');
+    for (const st of init.split('.\n')) assert.ok(st.split('&&').length <= 80, `${st.split('&&').length} operands`);
+    assert.match(src, /^ {4}note = note$/m);
+    const back = fromClass(src, createDesign());
+    assert.deepEqual(previewModel(back), previewModel(d));
+    assert.equal(generateClassSource(back), src);
+  }
+});
+
 test('a wide row of a table with a nested table is split field by field, as any other wide row', () => {
   const long = 'x'.repeat(100);
   for (const release of ['', '702']) {

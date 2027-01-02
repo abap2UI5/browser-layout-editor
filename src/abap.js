@@ -109,6 +109,18 @@ function wrapPieces(lines) {
   return out;
 }
 
+// A statement of some hundred operands joined with && does not compile on
+// 7.02 - 82 are known to, 311 are known not to (`operands` in abap2UI5's
+// own abapGit gate), and a text takes two for every line break there. A
+// longer one is set in several statements: name = a && b. name = name && c.
+const MAX_OPERANDS = 80;
+
+function operandGroups(target, pieces) {
+  const groups = [pieces.slice(0, MAX_OPERANDS)];
+  for (let i = MAX_OPERANDS; i < pieces.length; i += MAX_OPERANDS - 1) groups.push([target, ...pieces.slice(i, i + MAX_OPERANDS - 1)]);
+  return groups;
+}
+
 export function abapType(type) {
   switch (type) {
     case 'string': return 'string';
@@ -488,9 +500,11 @@ function seedTable702(attr, names) {
         if (val === null) continue;
         const head = `    ${`${v}-${f.name.toLowerCase()}`.padEnd(w)} = `;
         // a long text in pieces, so no line passes 255
-        const [first, ...rest] = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
-        lines.push(`${head}${first}${rest.length ? '' : '.'}`);
-        rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        const pieces = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
+        for (const [first, ...rest] of operandGroups(`${v}-${f.name.toLowerCase()}`, pieces)) {
+          lines.push(`${head}${first}${rest.length ? '' : '.'}`);
+          rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        }
       }
       for (const f of nested) {
         if ((r[f.name] || []).length) emitRows(r[f.name], f.fields || [], [...path, f.name], `${v}-${f.name.toLowerCase()}`, f.name.toLowerCase());
@@ -536,7 +550,9 @@ function buildClass(design) {
   const seed = [];
   for (const a of scalars) {
     const v = abapValue(a.type, a.value, release);
-    if (v !== null) seed.push(`    ${a.name} = ${v}.`);
+    if (v === null) continue;
+    if (!v.startsWith(PIECES)) { seed.push(`    ${a.name} = ${v}.`); continue; }
+    for (const group of operandGroups(a.name, v.slice(1).split(PIECE))) seed.push(`    ${a.name} = ${PIECES}${group.join(PIECE)}.`);
   }
   const seedDecls = [];
   if (old) {
