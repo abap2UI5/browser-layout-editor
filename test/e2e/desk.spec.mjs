@@ -308,7 +308,7 @@ test('@render back in Edit the canvas shows the design\'s values, not what was t
 });
 
 test.describe('on a touch screen', () => {
-  test.use({ hasTouch: true });
+  test.use({ hasTouch: true, isMobile: true });
   test('a tap in Edit selects the button and does not press it, in Try it presses', async ({ designer: page }) => {
     await showPage(page, [['Button', { text: 'Go' }]]);
     await page.evaluate(() => window.designer.commit((d) => { d.root.aggs.content[0].aggs.content[0].events = { press: 'GO' }; }));
@@ -319,8 +319,9 @@ test.describe('on a touch screen', () => {
     const toast = preview(page).locator('.sapMMessageToast');
     await control(page, button).tap();
     await expect.poll(() => selected(page)).toBe(button);
-    await page.waitForTimeout(300);
-    await expect(toast).toHaveCount(0);
+    await page.waitForTimeout(600);
+    // asked once: a toast goes away by itself
+    expect(await toast.count()).toBe(0);
     await page.locator('[data-mode="interact"]').click();
     await control(page, button).tap();
     await expect(toast).toContainText('Event GO');
