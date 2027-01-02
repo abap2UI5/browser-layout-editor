@@ -195,6 +195,21 @@ test('the control search puts the name first, and a control inserted by key keep
   await expect(page.locator('.ins-item[data-type="HBox"]')).toBeFocused();
 });
 
+test('a control inserted from a field of the properties keeps the focus there, and the keys act on it', async ({ designer: page }) => {
+  await button(page, 'Save').click();
+  await page.locator('#inspector .prop[data-prop="text"] input').focus();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('insert RatingIndicator');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => selectedType(page)).toBe('RatingIndicator');
+  await expect(page.locator('#inspector')).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.querySelector('#inspector').contains(document.activeElement))).toBe(true);
+  await page.locator('#inspector').focus();
+  await page.keyboard.press('Delete');
+  await expect.poll(() => count(page, 'RatingIndicator')).toBe(0);
+});
+
 test('Ctrl+Z takes back a choice of a select while it has the focus', async ({ designer: page }) => {
   await button(page, 'Save').click();
   const type = page.locator('#inspector .prop[data-prop="type"] .val select').last();

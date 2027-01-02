@@ -602,6 +602,25 @@ export const CONTROLS = {
   },
 };
 
+// What the text of a property has to look like where its type does not say
+// it - UI5 fails the view on anything else. `pattern`: the form it has to
+// match; `also`: values beside those of its enumeration; `list`: an array,
+// which the view writes with commas and no attribute of the class is;
+// `texts`: an array of texts - UI5 makes one entry of a text bound to it
+const SHRINK_RATIO = { pattern: /^\d+(\.\d)?:\d+(\.\d)?:\d+(\.\d)?$/ };
+const FORMS = {
+  'l:Grid': { defaultSpan: { pattern: /^([Xx][Ll]([1-9]|1[0-2]))? ?([Ll]([1-9]|1[0-2]))? ?([Mm]([1-9]|1[0-2]))? ?([Ss]([1-9]|1[0-2]))?$/ } },
+  'f:DynamicPageTitle': { areaShrinkRatio: SHRINK_RATIO },
+  'uxap:ObjectPageDynamicHeaderTitle': { areaShrinkRatio: SHRINK_RATIO },
+  Column: { minScreenWidth: { pattern: /^(phone|tablet|desktop|x?x?small|medium|x?x?large|\d+(\.\d+)?(px|em|rem)|)$/i } },
+  ColorPalette: { colors: { pattern: /^[^\s,]+(,[^\s,]+){1,14}$/, list: true } },
+  ObjectStatus: { state: { also: /^Indication0[1-5]$/ } },
+  MultiComboBox: { selectedKeys: { texts: true } },
+};
+for (const [type, props] of Object.entries(FORMS)) {
+  for (const [p, form] of Object.entries(props)) Object.assign(CONTROLS[type].props[p], form);
+}
+
 export const CATEGORIES = ['Layout', 'Display', 'Input', 'Lists', 'Parts'];
 
 // Controls the palette does not have, described by the UI5 runtime of the

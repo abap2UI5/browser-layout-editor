@@ -25,7 +25,18 @@ export function highlightXmlLine(line) {
   return esc(line).replace(/(&lt;\/?)([\w:.]+)|(="[^"]*")/g, (m, open, name, value) => (value ? `<span class="str">${value}</span>` : `${open}<span class="tag">${name}</span>`));
 }
 
+// the class of the design as it is now, written once per revision: the
+// problems and the code pane both read it after every edit
+let written = { rev: -1, design: null, map: null };
+export function writtenClass() {
+  const { rev, design } = state;
+  if (written.rev !== rev || written.design !== design) written = { rev, design, map: classSource(design) };
+  return written.map;
+}
+
 let codeCache = { key: null };
+// the lines in the pane, as they were written: null for the changes
+let shown = null;
 
 export function renderCode() {
   const d = state.design;
@@ -40,11 +51,12 @@ export function renderCode() {
   let lines;
   let nodeIds;
   if (state.code === 'diff') {
+    shown = null;
     renderDiff(pre, d);
     return;
   }
   if (state.code === 'abap') {
-    const map = classSource(d);
+    const map = writtenClass();
     lines = map.source.replace(/\n$/, '').split('\n');
     nodeIds = map.nodeIds;
     const origin = d.abap ? ' · imported class, the view regenerated' : '';
@@ -56,10 +68,20 @@ export function renderCode() {
     $('#codeInfo').textContent = 'what the class builds';
   }
   const hl = state.code === 'abap' ? highlightAbapLine : highlightXmlLine;
-  pre.innerHTML = lines.map((l, i) => {
+  const rows = lines.map((l, i) => {
     const n = nodeIds[i] && nodeIds[i] !== 'root' ? ` data-node="${nodeIds[i]}"` : '';
-    return `<span class="ln" data-n="${i + 1}"${n}>${hl(l) || ' '}</span>`;
-  }).join('');
+    return { text: l, attrs: `<span class="ln" data-n="${i + 1}"${n}>` };
+  });
+  const html = (r) => `${r.attrs}${hl(r.text) || ' '}</span>`;
+  // typing changes a line or two of a class of thousands: only the lines
+  // that differ are written anew while their number and the tab stay
+  const was = shown && shown.code === state.code && shown.rows.length === rows.length && pre.children.length === rows.length ? shown.rows : null;
+  const changed = was ? rows.flatMap((r, i) => (r.text === was[i].text && r.attrs === was[i].attrs ? [] : [i])) : null;
+  if (changed && changed.length < 100) {
+    const els = changed.map((i) => pre.children[i]);
+    changed.forEach((i, k) => { els[k].outerHTML = html(rows[i]); });
+  } else pre.innerHTML = rows.map(html).join('');
+  shown = { code: state.code, rows };
   highlightCode(false);
 }
 

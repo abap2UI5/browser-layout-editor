@@ -98,13 +98,13 @@ export function insertPattern(id, onId, place) {
       return undefined;
     }
     let index = t.index;
-    let first = null;
     for (const n of nodes) {
       insertNode(d, n, t.parentId, t.agg, index);
       if (index != null) index += 1;
-      first = first || n.id;
     }
-    return first;
+    // the last one: what is inserted next goes after all of them, not
+    // between a label and its field
+    return nodes[nodes.length - 1].id;
   });
 }
 

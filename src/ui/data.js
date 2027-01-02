@@ -10,6 +10,7 @@ import { state, commit, select } from './store.js';
 import { $, h, options, toast, choose, dialog, rememberFocus, restoreFocus } from './dom.js';
 import { newTableAttribute, newAttributeFor } from './edit.js';
 import { focusProp } from './inspector.js';
+import { writtenClass } from './code.js';
 
 // A name is taken when its field is left - which a press on the next control
 // does: the panel drawn anew in the middle of that press would take the
@@ -286,7 +287,7 @@ function applyFix(fix) {
       if (d.attributes.some((a) => a.name === fix.name)) return;
       d.attributes.push(fix.type === 'table'
         ? { name: fix.name, type: 'table', fields: [{ name: 'TEXT', type: 'string' }], rows: [{ TEXT: 'Row 1' }] }
-        : { name: fix.name, type: fix.type, value: fix.type === 'bool' ? false : '' });
+        : { name: fix.name, type: fix.type, value: fix.value ?? (fix.type === 'bool' ? false : '') });
     });
   } else if (fix.kind === 'removeAttribute') {
     commit((d) => { d.attributes = d.attributes.filter((a) => a.name !== fix.name); });
@@ -318,7 +319,7 @@ function applyFix(fix) {
 }
 
 export function renderIssues() {
-  const issues = problems(state.design);
+  const issues = problems(state.design, writtenClass);
   const errors = issues.filter((i) => i.level === 'error').length;
   const warns = issues.filter((i) => i.level === 'warning').length;
   const badge = $('#issueCount');

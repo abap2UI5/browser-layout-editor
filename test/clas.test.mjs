@@ -984,6 +984,25 @@ test('a table renamed or added in an opened class declares no type the class has
   assert.ok(!/city/i.test(written.source), 'the declaration stays the class\'s');
 });
 
+test('the names, row types and unbound attributes an opened class declares are no problems', () => {
+  const src = generateClassSource(createDesign()).replace('    INTERFACES z2ui5_if_app.\n', `    INTERFACES z2ui5_if_app.
+    TYPES:
+      BEGIN OF ty_row,
+        text TYPE string,
+      END OF ty_row.
+    DATA t_rows TYPE STANDARD TABLE OF ty_row WITH EMPTY KEY.
+    DATA rows TYPE STANDARD TABLE OF ty_row WITH EMPTY KEY.
+    DATA a_table_with_a_rather_long_nam TYPE STANDARD TABLE OF ty_row WITH EMPTY KEY.
+    DATA value TYPE string.
+`);
+  const d = fromClass(src, createDesign());
+  assert.equal(d.attributes.length, 4);
+  assert.deepEqual(problems(d), []);
+  // one the editor adds is the editor's to write
+  d.attributes.push({ name: 'line', type: 'string', value: '' });
+  assert.deepEqual(problems(d).map((p) => p.level), ['error', 'warning']);
+});
+
 test('an attribute renamed or removed that the opened class\'s own code uses is said', () => {
   const gen = createDesign();
   gen.attributes = [{ name: 'title', type: 'string', value: 'Hello' }, { name: 'plain', type: 'string', value: '' }];
