@@ -11,6 +11,8 @@ import { CONTROLS, CATEGORIES, accepts } from '../src/catalog.js';
 const ui5 = JSON.parse(readFileSync(new URL('./ui5-1.71.json', import.meta.url), 'utf8'));
 const TYPE_OF = { string: ['string'], boolean: ['boolean'], int: ['int'], float: ['float', 'int'], cssSize: ['sap.ui.core.CSSSize'], icon: ['sap.ui.core.URI', 'string'], uri: ['sap.ui.core.URI'] };
 
+test('the metadata is that of UI5 1.71', () => assert.match(ui5.version, /^1\.71\./));
+
 for (const [key, c] of Object.entries(CONTROLS)) {
   test(`${key} exists in UI5 1.71 as the catalogue describes it`, () => {
     const md = ui5.controls[key];
