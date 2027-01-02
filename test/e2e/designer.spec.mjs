@@ -130,6 +130,17 @@ test('a building block goes where it belongs', async ({ designer: page }) => {
   expect(footer).toEqual(['OverflowToolbar']);
 });
 
+test('a second labeled field goes after the first, not between its label and its input', async ({ designer: page }) => {
+  await page.evaluate(() => {
+    const d = window.designer.state.design;
+    window.designer.select(d.root.aggs.content[0].aggs.content.find((n) => n.type === 'form:SimpleForm').id);
+  });
+  const fields = () => page.evaluate(() => window.designer.state.design.root.aggs.content[0].aggs.content.find((n) => n.type === 'form:SimpleForm').aggs.content.map((n) => n.type));
+  const before = await fields();
+  for (let i = 0; i < 3; i++) await page.locator('.ins-item[data-pattern="field"]').click();
+  expect((await fields()).slice(before.length)).toEqual(['Label', 'Input', 'Label', 'Input', 'Label', 'Input']);
+});
+
 test('the command palette inserts a control', async ({ designer: page }) => {
   const before = (await nodeIds(page, 'RatingIndicator')).length;
   await page.keyboard.press('Control+K');
