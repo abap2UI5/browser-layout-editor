@@ -118,6 +118,37 @@ test('a drop lands in the control when it takes it, else next to it, else higher
   assert.deepEqual(dropTarget(d, 'root', 'Page'), { parentId: 'root', agg: 'content', index: null });
 });
 
+test('a drop that goes higher up lands next to the branch it was dropped on, not in the header of the page', () => {
+  const d = createDesign();
+  const tbl = createNode('Table');
+  insertNode(d, tbl, page(d).id);
+  insertNode(d, createNode('Text'), page(d).id);
+  const header = tbl.aggs.columns[0].aggs.header[0];
+  // the text of a column header is selected, a click inserts a Button
+  assert.deepEqual(dropTarget(d, header.id, 'Button'), { parentId: page(d).id, agg: 'content', index: 2 });
+  assert.deepEqual(dropTarget(d, header.id, 'Column'), { parentId: tbl.id, agg: 'columns', index: 1 });
+  // and where the branch's aggregation does not take it, one that does
+  const bar = createNode('OverflowToolbar');
+  insertNode(d, bar, page(d).id, 'footer');
+  assert.deepEqual(dropTarget(d, bar.id, 'Table').agg, 'content');
+});
+
+test('the children of a control the catalogue does not know: a stored design keeps them, and a drop goes beside them', async () => {
+  const { fromXml } = await import('../src/xml.js');
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:html="http://www.w3.org/1999/xhtml"><Page><html:div><Text text="a"/></html:div></Page></mvc:View>', createDesign());
+  const before = toXml(d);
+  // what the editor does at every start with the design in the browser
+  normalizeDesign(d);
+  assert.equal(toXml(d), before);
+  const div = page(d).aggs.content[0];
+  for (const on of [div.id, div.aggs[''][0].id]) {
+    const t = dropTarget(d, on, 'Button');
+    assert.equal(t.parentId, div.id);
+    insertNode(d, createNode('Button'), t.parentId, t.agg, t.index);
+  }
+  assert.deepEqual(div.aggs[''].map((n) => n.type), ['Text', 'Button', 'Button']);
+});
+
 test('the row context of a template is the table its list repeats', () => {
   const d = createDesign();
   d.attributes = [table('t', ['A', 'B'], [{ A: '1', B: '2' }])];

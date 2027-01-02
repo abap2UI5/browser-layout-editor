@@ -170,7 +170,9 @@ function nodeShape(n) {
   n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([ev, name]) => XML_NAME.test(ev) && typeof name === 'string'));
   const aggs = {};
   for (const [agg, children] of Object.entries(isRecord(n.aggs) ? n.aggs : {})) {
-    if (!Array.isArray(children) || !XML_NAME.test(agg)) continue;
+    // '' holds what an import found without a wrapper tag in a control the
+    // catalogue does not know
+    if (!Array.isArray(children) || (agg !== '' && !XML_NAME.test(agg))) continue;
     aggs[agg] = children;
     children.forEach(nodeShape);
   }
@@ -332,8 +334,8 @@ export function insertNode(design, child, parentId, agg, index) {
   const p = findNode(design.root, parentId);
   if (!p) throw new Error(`no node ${parentId}`);
   const parent = p.node;
-  const target = agg || (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
-  if (!target || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
+  const target = agg ?? (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
+  if (target == null || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
   parent.aggs[target] = parent.aggs[target] || [];
   const list = parent.aggs[target];
   list.splice(index == null || index > list.length ? list.length : index, 0, child);
@@ -341,31 +343,29 @@ export function insertNode(design, child, parentId, agg, index) {
 }
 
 // Where a control dropped ON a node goes: into it when it takes the
-// control, otherwise next to it in its parent
+// control, otherwise next to it in its parent - or as high up as it takes
+// for somebody to take it, next to the branch that was dropped on
 export function dropTarget(design, onId, childType) {
-  const hit = findNode(design.root, onId);
-  if (!hit) return null;
-  const n = hit.node;
-  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? { parentId: n.id, agg: 'content', index: null } : null;
-  const c = getControl(n.type);
-  if (c && c.aggs) {
-    for (const agg of [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean)) {
-      if (aggAccepts(n, agg, childType)) return { parentId: n.id, agg, index: null };
-    }
-  }
-  if (hit.parent && aggAccepts(hit.parent, hit.agg, childType)) {
-    return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
-  }
-  // climb until somebody takes it
-  let cur = hit.parent;
-  while (cur) {
-    const up = findNode(design.root, cur.id);
-    const pc = getControl(cur.type);
-    const agg = cur.type === 'mvc:View' ? (aggAccepts(cur, 'content', childType) ? 'content' : null) : pc && pc.aggs ? Object.keys(pc.aggs).find((a) => aggAccepts(cur, a, childType)) : null;
-    if (agg) return { parentId: cur.id, agg, index: null };
-    cur = up && up.parent;
+  let hit = findNode(design.root, onId);
+  while (hit) {
+    const agg = dropAggFor(hit.node, childType);
+    if (agg != null) return { parentId: hit.node.id, agg, index: null };
+    if (!hit.parent) return null;
+    if (aggAccepts(hit.parent, hit.agg, childType)) return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
+    hit = findNode(design.root, hit.parent.id);
   }
   return null;
+}
+
+// the aggregation of a node a drop on it goes into, null when none takes
+// the control. One the catalogue does not know takes it beside the children
+// it has without a wrapper tag (''), and nowhere else
+function dropAggFor(n, childType) {
+  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? 'content' : null;
+  const c = getControl(n.type);
+  if (!c) return n.aggs[''] ? '' : null;
+  if (!c.aggs) return null;
+  return [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean).find((a) => aggAccepts(n, a, childType)) || null;
 }
 
 export function removeNode(design, id) {
