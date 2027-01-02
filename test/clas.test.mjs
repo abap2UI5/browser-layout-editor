@@ -606,6 +606,36 @@ ${viewHead.replace(' ).', '')}
   assert.ok(!source.includes('Walldorf') && !source.includes('Grace'), 'no line of model_init is written');
 });
 
+test('a helper class in front of the app class, or announced there, is not the class that is opened', () => {
+  const app = appClass('    DATA name TYPE string.', `${viewHead.replace(' ).', '')}
+            )->tag( \`Input\`
+                )->a( n = \`value\` v = client->_bind( name ) ).
+    client->view_display( view->stringify( ) ).`, '  METHOD model_init.\n    name = `Jane`.\n  ENDMETHOD.');
+  const helper = `CLASS lcl_h DEFINITION.
+  PUBLIC SECTION.
+    DATA other TYPE string.
+    METHODS model_init.
+ENDCLASS.
+CLASS lcl_h IMPLEMENTATION.
+  METHOD model_init.
+    other = \`x\`.
+  ENDMETHOD.
+ENDCLASS.
+`;
+  for (const front of ['CLASS lcl_h DEFINITION DEFERRED.\n', helper]) {
+    const d = fromClass(front + app, createDesign());
+    assert.equal(d.className, 'ZCL_X');
+    assert.deepEqual(d.attributes.map((a) => [a.name, a.value]), [['name', 'Jane']]);
+    assert.deepEqual(classReport().kept, [], 'the binding found its attribute');
+    // an attribute and a name of the editor's go to the app class
+    d.className = 'ZCL_Y';
+    d.attributes.push({ name: 'added', type: 'string', value: '' });
+    const out = generateClassSource(d);
+    assert.ok(out.startsWith(front), 'the helper class stays as it was');
+    assert.match(out.slice(front.length), /CLASS zcl_y DEFINITION[\s\S]*DATA added TYPE string\.[\s\S]*CLASS zcl_y IMPLEMENTATION/);
+  }
+});
+
 test('the public section: a structure is one name and never its components, and every name the class declares is known', () => {
   const pub = readPublicSection(`CLASS zcl_x DEFINITION PUBLIC.
   PUBLIC SECTION.

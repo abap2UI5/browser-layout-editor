@@ -684,11 +684,22 @@ function elementsOf(text, keyword) {
   return out.filter(Boolean);
 }
 
+// The definition of the class that builds the view, as its match (index, and
+// the name in [1]): a source may hold a helper class in front of it, and a
+// `CLASS lcl_x DEFINITION DEFERRED.` announces one and defines none. The
+// first definition where no implementation holds the chain
+function appClass(mask) {
+  const defs = [...mask.matchAll(/\bCLASS\s+(\S+)\s+DEFINITION\b(?!\s+(?:DEFERRED|LOAD|LOCAL\s+FRIENDS)\b)/gi)];
+  const chain = mask.toLowerCase().indexOf(FACTORY);
+  const impl = [...mask.slice(0, Math.max(chain, 0)).matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\b/gi)].pop();
+  return (impl && defs.find((d) => d[1].toLowerCase() === impl[1].toLowerCase())) || defs[0] || null;
+}
+
 // The attributes of the PUBLIC SECTION, with the structures the TYPES
 // declare; what the editor cannot type is listed in `skipped`
 export function readPublicSection(source) {
   const mask = maskSource(source);
-  const def = /\bCLASS\s+(\S+)\s+DEFINITION\b[\s\S]*?\.\s*/i.exec(mask);
+  const def = appClass(mask);
   if (!def) return null;
   const pub = /\bPUBLIC\s+SECTION\s*\./i.exec(mask.slice(def.index));
   if (!pub) return null;
@@ -838,10 +849,12 @@ function seedValue(type, operand) {
 // the class has one, else from the whole implementation
 export function readSeeds(source, attributes) {
   const mask = maskSource(source);
-  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const name = (appClass(mask) || [])[1];
+  const impl = [...mask.matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\s*\./gi)].find((m) => !name || m[1].toLowerCase() === name.toLowerCase());
   let from = impl ? impl.index : 0;
-  let to = mask.length;
-  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from));
+  const endclass = /\bENDCLASS\s*\./i.exec(mask.slice(from));
+  let to = impl && endclass ? from + endclass.index : mask.length;
+  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from, to));
   if (init) {
     from += init.index + init[0].length;
     const end = /\bENDMETHOD\s*\./i.exec(mask.slice(from));
@@ -989,15 +1002,14 @@ export function fromClass(source, base) {
   if (chain.root.name !== 'View' || chain.root.ns !== 'mvc') throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
   const pub = readPublicSection(src);
   if (!pub) throw new Error('No class definition with a PUBLIC SECTION in this source.');
-  const nameM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(maskSource(src));
+  const masked = maskSource(src);
   const design = base;
-  design.className = nameM[1].toUpperCase();
+  design.className = appClass(masked)[1].toUpperCase();
   // the description is the abapGit sidecar's, which a .clas.abap does not carry
   design.description = '';
   design.attributes = pub.attributes;
   // a class without inline declarations that declares its builder is
   // the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
-  const masked = maskSource(src);
   design.release = /\bDATA\s+\w+\s+TYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\bDATA\s*\(/i.test(masked) ? '702' : '';
   const seedNotes = readSeeds(src, design.attributes);
   const dropped = [];
@@ -1326,7 +1338,7 @@ export function problems(design) {
 // are: a name in a text is not the editor's to change
 function renameClass(source, className) {
   const mask = maskCode(source);
-  const defM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(mask);
+  const defM = appClass(mask);
   if (!defM) return source;
   const from = defM[1].toLowerCase();
   const to = className.toLowerCase();
