@@ -141,6 +141,13 @@ test('malformed views fail with a reason', () => {
   assert.throws(() => fromXml(VIEW('<x:Thing/>'), base()), /not declared/);
 });
 
+test('an XML error names the line, as an editor counts it', () => {
+  assert.throws(() => parseXml('<a>\n  <b>\n  </c>\n</a>'), /<\/c> in line 3 does not close <b> of line 2$/);
+  assert.throws(() => parseXml('<a>\n  <b text=x/>\n</a>'), /malformed tag <b> in line 2$/);
+  assert.throws(() => parseXml('<a>\n  <b>'), /<b> of line 2 is not closed$/);
+  assert.throws(() => parseXml('<a/>\n</a>'), /<\/a> in line 2 closes nothing$/);
+});
+
 test('an element inside an element of its namespace is a child, not an aggregation: nested HTML stays', () => {
   const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:html="http://www.w3.org/1999/xhtml"><Page><html:div class="box"><html:span class="x"/><html:br/></html:div><content><Text text="in"/></content></Page></mvc:View>', base());
   const [div, text] = first(d).aggs.content;

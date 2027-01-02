@@ -150,35 +150,41 @@ export function parseXml(src) {
     if (src.startsWith('<?', lt) || src.startsWith('<!', lt)) { i = end(src.indexOf('>', lt), 1); continue; }
     if (src[lt + 1] === '/') {
       const gt = src.indexOf('>', lt);
-      if (gt < 0) throw new Error(`XML: unterminated closing tag at ${lt}`);
+      if (gt < 0) throw new Error(`XML: unterminated closing tag in line ${line(lt)}`);
       const name = src.slice(lt + 2, gt).trim();
       const top = stack.pop();
-      if (!top || top.name !== name) throw new Error(`XML: </${name}> does not close <${top ? top.name : '?'}>`);
+      if (top === root) throw new Error(`XML: </${name}> in line ${line(lt)} closes nothing`);
+      if (top.name !== name) throw new Error(`XML: </${name}> in line ${line(lt)} does not close <${top.name}> of line ${line(top.at)}`);
       i = gt + 1;
       continue;
     }
     const m = /^<([A-Za-z_][\w.:-]*)/.exec(src.slice(lt, lt + 200));
-    if (!m) throw new Error(`XML: unexpected "<" at ${lt}`);
+    if (!m) throw new Error(`XML: unexpected "<" in line ${line(lt)}`);
     const el = { name: m[1], attrs: {}, children: [] };
     let j = lt + m[0].length;
     const attrRe = /\s*([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')|\s*(\/?)>/y;
     for (;;) {
       attrRe.lastIndex = j;
       const a = attrRe.exec(src);
-      if (!a) throw new Error(`XML: malformed tag <${el.name}> at ${lt}`);
+      if (!a) throw new Error(`XML: malformed tag <${el.name}> in line ${line(lt)}`);
       j = attrRe.lastIndex;
       // a line break or a tab written into the value is a space (XML's
       // attribute-value normalization); as a character reference it stays
       if (a[1]) { el.attrs[a[1]] = decode((a[3] !== undefined ? a[3] : a[4]).replace(/\r\n|[\n\r\t]/g, ' ')); continue; }
       stack[stack.length - 1].children.push(el);
-      if (a[5] !== '/') stack.push(el);
+      if (a[5] !== '/') { el.at = lt; stack.push(el); }
       break;
     }
     i = j;
   }
-  if (stack.length !== 1) throw new Error(`XML: <${stack[stack.length - 1].name}> is not closed`);
+  if (stack.length !== 1) throw new Error(`XML: <${stack[stack.length - 1].name}> of line ${line(stack[stack.length - 1].at)} is not closed`);
   if (root.children.length > 1) throw new Error(`XML: more than one root element (<${root.children[0].name}>, <${root.children[1].name}>)`);
   return root.children[0];
+
+  // the line of a position, for who has to find it in the text
+  function line(pos) {
+    return src.slice(0, pos).split('\n').length;
+  }
 
   function end(pos, len) {
     if (pos < 0) throw new Error('XML: unterminated markup');
