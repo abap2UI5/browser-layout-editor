@@ -216,7 +216,7 @@ test('a property switched to another kind of value keeps what it said', async ({
   await field.fill('Send order');
   await kind.selectOption('x');
   expect(await text()).toEqual({ m: 'x', v: 'Send order' });
-  await field.fill('{= ${/NAME} ? 1 : 2 }');
+  await prop(page, 'text').getByLabel('text: expression').fill('{= ${/NAME} ? 1 : 2 }');
   await kind.selectOption('b');
   await expect(prop(page, 'text').locator('.val select')).toHaveValue('name');
   await kind.selectOption('s');
@@ -523,6 +523,22 @@ test('the field over the canvas leaves an input method its Enter, and the editor
   await page.keyboard.type('Order');
   await page.keyboard.press('Control+s');
   await expect.poll(() => page.evaluate(() => (localStorage.getItem('abap2ui5-designer:library') || '').includes('Order'))).toBe(true);
+});
+
+test('on a phone the field over a control at the right edge is on screen', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.root.aggs.content[0].aggs.content = Array.from({ length: 8 }, (_, i) => ({ id: `nq${i}`, type: 'Button', props: { text: { m: 's', v: `Go ${i}` } }, events: {}, aggs: {} }));
+  }));
+  await page.setViewportSize({ width: 390, height: 800 });
+  const buttons = preview(page).locator('[id*="--nq"]:is(button)');
+  await expect(buttons).toHaveCount(8);
+  await page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); }));
+  const boxes = (await Promise.all((await buttons.all()).map((b) => b.boundingBox()))).filter(Boolean);
+  const right = boxes.reduce((a, b) => (b.x > a.x ? b : a));
+  expect(right.x).toBeGreaterThan(200);
+  await page.mouse.dblclick(right.x + right.width / 2, right.y + right.height / 2);
+  const field = await page.locator('.inline-edit').boundingBox();
+  expect(field.x + field.width).toBeLessThanOrEqual(390);
 });
 
 test('the editor is light, dark or as the system, and keeps the choice for every abap2UI5 tool', async ({ designer: page }) => {

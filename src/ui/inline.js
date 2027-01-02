@@ -82,9 +82,11 @@ export function openInlineEdit(id, rect) {
     },
     onblur: () => close(),
   });
-  input.style.left = `${at.x}px`;
+  const width = Math.max(140, Math.min(rect.width * at.z, frame.right - at.x));
+  // wider than a small control at the right edge of a phone: on screen
+  input.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - width - 4))}px`;
   input.style.top = `${at.y}px`;
-  input.style.width = `${Math.max(140, Math.min(rect.width * at.z, frame.right - at.x))}px`;
+  input.style.width = `${width}px`;
   input.style.height = `${Math.max(28, Math.min(rect.height * at.z, 44), input.rows ? input.rows * 20 + 12 : 0)}px`;
   document.body.append(input);
   field = input;
