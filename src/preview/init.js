@@ -563,7 +563,7 @@ sap.ui.define([
       onLogEntry: function (entry) {
         if (entry.level > Log.Level.ERROR) return;
         var text = String(entry.message || '');
-        if (/Parameters: The following parameters|could not be loaded from|sap-ui-version\.json/.test(text)) return; // local trees, not the view
+        if (/Parameters: The following parameters|Could not load theme parameters from|could not be loaded from|sap-ui-version\.json/.test(text)) return; // local trees, not the view
         text = text.slice(0, 300);
         if (logged.indexOf(text) >= 0) return;
         logged.push(text);
