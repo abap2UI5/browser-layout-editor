@@ -205,8 +205,8 @@
           <button data-view="code" title="The class only">Code</button>
         </div>
         <div class="seg" role="group" aria-label="Mode">
-          <button data-mode="design" class="active" title="A click selects, a drag drops">Edit</button>
-          <button data-mode="interact" title="Use the view as a user would">Try</button>
+          <button data-mode="design" class="active" aria-pressed="true" title="A click selects, a drag drops">Edit</button>
+          <button data-mode="interact" aria-pressed="false" title="Use the view as a user would">Try</button>
         </div>
         <span class="spacer"></span>
         <div class="seg" role="group" aria-label="Device" id="device">
@@ -257,9 +257,9 @@
         <div class="code-pane" id="codePane">
           <div class="code-head">
             <div class="seg small" role="group" aria-label="Code">
-              <button data-code="abap" class="active">ABAP class</button>
-              <button data-code="xml">XML view</button>
-              <button data-code="diff" id="btnDiff" hidden title="What the export changes in the class as it was opened">Changes</button>
+              <button data-code="abap" class="active" aria-pressed="true">ABAP class</button>
+              <button data-code="xml" aria-pressed="false">XML view</button>
+              <button data-code="diff" aria-pressed="false" id="btnDiff" hidden title="What the export changes in the class as it was opened">Changes</button>
             </div>
             <span id="codeInfo" class="muted"></span>
             <button id="btnCopyCode" class="ghost small" title="Copy what this tab shows">Copy</button>
@@ -274,10 +274,10 @@
     <aside class="inspector" id="inspector" aria-label="Properties"></aside>
   </main>
 
-  <dialog id="dlg" class="dialog"></dialog>
+  <dialog id="dlg" class="dialog" aria-labelledby="dlgTitle"></dialog>
   <dialog id="cmdk" class="cmdk" aria-label="Command palette">
-    <input id="cmdkInput" placeholder="Insert a control, jump to one, or run a command…" autocomplete="off" spellcheck="false">
-    <div id="cmdkList" class="cmdk-list" role="listbox"></div>
+    <input id="cmdkInput" role="combobox" aria-label="Command" aria-expanded="true" aria-controls="cmdkList" aria-autocomplete="list" placeholder="Insert a control, jump to one, or run a command…" autocomplete="off" spellcheck="false">
+    <div id="cmdkList" class="cmdk-list" role="listbox" aria-label="Commands"></div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input id="fileInput" type="file" accept=".json,.xml,.abap,application/json,text/xml,text/plain" hidden>

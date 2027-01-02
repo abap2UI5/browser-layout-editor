@@ -13,7 +13,7 @@ import { openInlineEdit, closeInlineEdit } from './inline.js';
 import { previewUrl } from './preview-url.js';
 import { canvasScale } from './device.js';
 import { minorOf } from './ui5field.js';
-import { quartzFor } from './canvas-theme.js';
+import { canvasTheme, quartzFor } from './canvas-theme.js';
 
 
 let previewTimer = null;
@@ -71,8 +71,10 @@ function setUpDropShield() {
 }
 setUpDropShield();
 
-export function loadPreview() {
+// `anew`: load the canvas even when it is there with this address
+export function loadPreview(anew) {
   state.previewReady = false;
+  renderedDoc = null;
   // another UI5 may have other defaults; what the old one was asked is gone
   defaultsOf.clear();
   asking.clear();
@@ -87,7 +89,7 @@ export function loadPreview() {
   // `ready` on its own once it is.)
   const early = window.dsgEarlyPreview;
   window.dsgEarlyPreview = null;
-  if (early === url && f.contentWindow) {
+  if (!anew && early === url && f.contentWindow) {
     f.contentWindow.postMessage({ target: 'dsg-preview', type: 'hello' }, '*');
     return;
   }
@@ -165,8 +167,26 @@ function emptyContainers() {
   return out;
 }
 
+// The canvas is the document of ONE design. A design's own markup runs in
+// it (core:HTML, a class opened from a link), and what that started would
+// go on running under the design that comes next - a linked design's
+// script under the user's own, brought back from Recent or by Undo, with
+// the editor still taking the canvas's messages as edits. So a design that
+// replaces another gets a canvas loaded anew; `ready` then sends it.
+// `renderedDoc`: the document (state.doc) the canvas has rendered, null
+// while it has rendered none - a canvas nothing ran in is not loaded again
+let renderedDoc = null;
+
 export function sendPreview(now) {
   clearTimeout(previewTimer);
+  if (renderedDoc !== null && renderedDoc !== state.doc) {
+    // the events the other design raised are not this one's
+    eventLog.length = 0;
+    renderEventLog();
+    loadPreview(true);
+    return;
+  }
+  if (state.previewReady) renderedDoc = state.doc;
   const send = () => postPreview({
     type: 'render', xml: toXml(state.design, { preview: true }), model: previewModel(state.design), selected: state.selected, also: state.also, mode: state.mode, label: labelOfSelection(), empty: emptyContainers(),
   });
@@ -265,14 +285,28 @@ function describeUnknown() {
   for (const c of todo) describeControl(c).then(() => emitChange()).catch(() => {});
 }
 
+// A control picked on the canvas, which cannot take the focus itself: a
+// field of the editor would keep it, and Delete would eat its text instead
+// of the control; code left marked would be what Ctrl+C copies
+function takeKeys() {
+  if (document.activeElement) document.activeElement.blur();
+  getSelection().removeAllRanges();
+}
+
+let readyPage = null; // which page load of the canvas said `ready` last
 window.addEventListener('message', (e) => {
   const msg = e.data || {};
   if (msg.source !== 'dsg-preview' || e.source !== $('#preview').contentWindow) return;
   const count = () => { document.body.dataset.renders = String(Number(document.body.dataset.renders || 0) + 1); };
   if (msg.type === 'ready') {
-    // said twice when the canvas was started early and asked again
-    if (state.previewReady) return;
+    // said twice when the canvas was started early and asked again. Another
+    // page's `ready` is none of these: a canvas loaded while the one before
+    // still started hears both, and only the last one is there to render
+    if (state.previewReady && msg.page === readyPage) return;
+    readyPage = msg.page;
     state.previewReady = true;
+    defaultsOf.clear();
+    asking.clear();
     previewStatus('');
     ui5FieldError('');
     $('#ui5version').placeholder = `latest - ${msg.version}`;
@@ -283,6 +317,8 @@ window.addEventListener('message', (e) => {
     emitChange();
     if (ui5Seen) ui5Seen(msg.version);
     checkTheme(msg);
+    // the editor's appearance changed while UI5 loaded: nobody heard it
+    if ((state.prefs.theme || 'auto') === 'auto') themePreview(canvasTheme());
   } else if (msg.type === 'described') {
     const d = describing.get(msg.key);
     if (!d) return;
@@ -292,6 +328,7 @@ window.addEventListener('message', (e) => {
     d.resolve(d.type);
   } else if (msg.type === 'select') {
     closeContextMenu();
+    takeKeys();
     select(msg.id, { extend: !!msg.extend });
   } else if (msg.type === 'defaults') {
     const a = asking.get(msg.key);
@@ -311,6 +348,7 @@ window.addEventListener('message', (e) => {
   } else if (msg.type === 'context') {
     // the frame's coordinates, on the editor's page
     const at = frameToPage(msg.x, msg.y);
+    takeKeys();
     openContextMenu(at.x, at.y, msg.id);
   } else if (msg.type === 'action') {
     onToolbarAction(msg.action, msg.id);

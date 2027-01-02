@@ -1,10 +1,17 @@
-# Publishes the designer to GitHub Pages on every push to main. Needs Pages
-# switched on once: Settings -> Pages -> Source: GitHub Actions.
+# Publishes the designer to GitHub Pages once the tests of a push to main
+# have passed: what is published is what the four checks ran on. A red run
+# publishes nothing - the site stays on the last green commit - and running
+# its failed jobs again to green publishes it, unless main has moved on: the
+# newer commit has a run of its own. Needs Pages switched on once:
+# Settings -> Pages -> Source: GitHub Actions.
 name: pages
 
 on:
-  push:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
     branches: [main]
+  # by hand: main as it is, whatever its tests say
   workflow_dispatch:
 
 permissions:
@@ -12,12 +19,24 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   deploy:
+    # a green run of a push to main - `branches` alone also matches the run
+    # of a pull request whose branch, in a fork, is called main. And only for
+    # what is main's newest commit still (github.sha is that, in a
+    # workflow_run): of two merges close together the older one's tests may
+    # end last, and would put the older site over the newer
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha)
+    # on the job, not the workflow: a run that deploys nothing (red tests, a
+    # pull request) would cancel a deployment under way before it is skipped
+    concurrency:
+      group: pages
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
@@ -26,6 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # the commit the tests ran on, not main as it is by now
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       # the site is the app as it is - no build step - without the tests
       # and the tooling

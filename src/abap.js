@@ -12,10 +12,10 @@
 
 import { NAMESPACES, splitType } from './catalog.js';
 import { aggNames, collectEvents, typeName, tableTypes, isDirectAgg } from './model.js';
-import { usedNamespaces, namespaceUri } from './xml.js';
+import { usedNamespaces, namespaceUri, XML_FORBIDDEN } from './xml.js';
 import { writeChain, literalPieces } from './vendor/linter/chain-write.mjs';
 
-const MAX_LINE = 255;
+export const MAX_LINE = 255;
 
 // ------------------------------------------------------------- the release
 
@@ -39,12 +39,13 @@ export function releaseOf(design) {
 // literal pieces around the constants of cl_abap_char_utilities on 7.02
 const CHAR_CONST = { '\r\n': 'cl_abap_char_utilities=>cr_lf', '\n': 'cl_abap_char_utilities=>newline', '\r': 'cl_abap_char_utilities=>cr_lf(1)', '\t': 'cl_abap_char_utilities=>horizontal_tab' };
 
-// the control characters XML 1.0 forbids: abap2UI5 drops them on the way
-// to the browser, and in a source they are invisible - never written
-const CONTROLS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
+// The characters XML 1.0 forbids (XML_FORBIDDEN) are never written:
+// abap2UI5 drops the control characters on the way to the browser, in a
+// source they are invisible, and half a surrogate pair is saved as U+FFFD -
+// a character the view does not have
 
 export function abapString(s, release) {
-  const str = String(s ?? '').replace(CONTROLS_RE, '');
+  const str = String(s ?? '').replace(XML_FORBIDDEN, '');
   if (/[\n\r\t]/.test(str)) {
     if (release === '702') return abapStringPieces(str, Infinity, release).join(' && ');
     return `|${str.replace(/[\\|{}]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}|`;
@@ -54,7 +55,7 @@ export function abapString(s, release) {
 
 // a long literal split into pieces joined with &&, so no line passes 255
 function abapStringPieces(s, width, release) {
-  const str = String(s ?? '').replace(CONTROLS_RE, '');
+  const str = String(s ?? '').replace(XML_FORBIDDEN, '');
   if (/[\n\r\t]/.test(str)) {
     if (release !== '702') return templatePieces(str, width);
     return str.split(/(\r\n|[\n\r\t])/).filter(Boolean).flatMap((part) => (CHAR_CONST[part] ? [CHAR_CONST[part]] : abapStringPieces(part, width)));
@@ -106,6 +107,18 @@ function wrapPieces(lines) {
   };
   lines.forEach(wrap);
   return out;
+}
+
+// A statement of some hundred operands joined with && does not compile on
+// 7.02 - 82 are known to, 311 are known not to (`operands` in abap2UI5's
+// own abapGit gate), and a text takes two for every line break there. A
+// longer one is set in several statements: name = a && b. name = name && c.
+const MAX_OPERANDS = 80;
+
+function operandGroups(target, pieces) {
+  const groups = [pieces.slice(0, MAX_OPERANDS)];
+  for (let i = MAX_OPERANDS; i < pieces.length; i += MAX_OPERANDS - 1) groups.push([target, ...pieces.slice(i, i + MAX_OPERANDS - 1)]);
+  return groups;
 }
 
 export function abapType(type) {
@@ -179,11 +192,61 @@ export function fileName(className, ext) {
 
 // ------------------------------------------------------------- the view
 
-function attrExpr(value, release) {
+// the width a text of the view is cut into pieces at, and the narrowest a
+// piece gets where its control sits deep in the tree (viewChain) - what
+// the chain writer's literalPieces( ) still cuts: ten with the delimiters
+const PIECE_WIDTH = 120;
+const MIN_PIECE_WIDTH = 8;
+
+// A text of the view as the operands of one `v =`. On 7.02 a text that is
+// one line break or one tab and nothing else is one constant of
+// cl_abap_char_utilities - a c, which the string parameter does not take:
+// the empty literal in front of it makes the operand a string
+function textPieces(s, width, release) {
+  const pieces = abapStringPieces(s, width, release);
+  return release === '702' && pieces.length === 1 && Object.values(CHAR_CONST).includes(pieces[0]) ? ['``', ...pieces] : pieces;
+}
+
+// The path of an attribute in a ƒx value, as attributeUsage( ) of
+// src/model.js finds it: /NAME after a brace, a quote, `$`, a colon or a
+// blank - {/NAME}, {= ${/NAME} }, {path:'/NAME'}
+const EXPR_PATH = /([{'"$:\s])\/([A-Za-z0-9_]+)(?!\w)/g;
+
+// A ƒx value as the operands of one `v =`: text, and for every path of an
+// attribute of the class client->_bind_path( name ) in its place. The call
+// returns the path - the view is the same text - and it is what binds the
+// attribute: abap2UI5 sends only what the class bound, so an attribute a
+// view names in expressions alone would be missing in the app's model.
+// `names`: the attributes of the class by their path (upper case)
+function exprPieces(text, names, width, release) {
+  const pieces = [];
+  let at = 0;
+  for (const m of text.matchAll(EXPR_PATH)) {
+    const name = names.get(m[2]);
+    if (!name) continue;
+    const upto = m.index + m[1].length;
+    pieces.push(...textPieces(text.slice(at, upto), width, release), `client->_bind_path( ${name} )`);
+    at = upto + 1 + m[2].length;
+  }
+  if (!pieces.length) return textPieces(text, width, release);
+  if (at < text.length) pieces.push(...textPieces(text.slice(at), width, release));
+  return pieces;
+}
+
+const attributePaths = (design) => new Map((design.attributes || []).filter((a) => a.name).map((a) => [a.name.toUpperCase(), a.name]));
+
+// a value of the view as the ABAP operand the class writes for it, on one
+// line - for who compares it with ABAP that was read (src/clas.js)
+export function valueOperand(value, design) {
+  const expr = attrExpr(value, releaseOf(design), PIECE_WIDTH, attributePaths(design));
+  return expr.raw !== undefined ? expr.raw : expr.pieces.join(' && ');
+}
+
+function attrExpr(value, release, width = PIECE_WIDTH, names = new Map()) {
   switch (value.m) {
     case 's': {
       const s = String(value.v ?? '');
-      return { p: /[{}\\]/.test(s) ? 't' : 'v', pieces: abapStringPieces(s, 120, release) };
+      return { p: /[{}\\]/.test(s) ? 't' : 'v', pieces: textPieces(s, width, release) };
     }
     case 'b':
       // a tree: the path with the field its children come from - _bind_path( ),
@@ -195,7 +258,10 @@ function attrExpr(value, release) {
       }
       return { p: 'v', pieces: [`client->_bind( ${value.v} )`] };
     case 'f': return { p: 'v', pieces: [abapString(`{${value.v}}`)] };
-    case 'x': return { p: 'v', pieces: abapStringPieces(value.v, 120, release) };
+    case 'x': return { p: 'v', pieces: exprPieces(String(value.v ?? ''), names, width, release) };
+    // ABAP as it stands, from a class that was opened (src/clas.js): the
+    // writer re-anchors a value that runs over several lines
+    case 'raw': return { p: value.key || 'v', raw: value.v };
     default: throw new Error(`unknown value mode ${value.m}`);
   }
 }
@@ -205,9 +271,12 @@ function attrExpr(value, release) {
 // attributes, and a wrapper element for every aggregation that is not the
 // control's default one. `id` is the design node a line of the chain
 // belongs to - an aggregation's lines belong to its control.
-export function viewTree(design) {
+// `widths`: the width the texts of a node are cut at, by node id, where it
+// is not the usual one (viewChain).
+export function viewTree(design, widths = new Map()) {
   const release = releaseOf(design);
-  const attr = ([name, expr]) => ({ name, key: expr.p, pieces: expr.pieces });
+  const names = attributePaths(design);
+  const attr = ([name, expr]) => (expr.raw !== undefined ? { name, key: expr.p, raw: expr.raw } : { name, key: expr.p, pieces: expr.pieces });
 
   const viewAttrs = usedNamespaces(design).map((ns) => [ns ? `xmlns:${ns}` : 'xmlns', attrExpr({ m: 's', v: namespaceUri(design, ns) }, release)]);
   viewAttrs.push(['displayBlock', attrExpr({ m: 's', v: 'true' }, release)], ['height', attrExpr({ m: 's', v: '100%' }, release)]);
@@ -218,7 +287,7 @@ export function viewTree(design) {
     for (const [name, value] of Object.entries(node.props || {})) {
       if (!value || (value.m === 's' && (value.v === '' || value.v == null))) continue;
       if ((value.m === 'b' || value.m === 'f' || value.m === 'x') && !value.v) continue;
-      attrs.push([name, attrExpr(value, release)]);
+      attrs.push([name, attrExpr(value, release, widths.get(node.id), names)]);
     }
     for (const [ev, name] of Object.entries(node.events || {})) {
       if (name) attrs.push([ev, { p: 'v', pieces: [`client->_event( ${abapString(name)} )`] }]);
@@ -244,7 +313,48 @@ export function viewTree(design) {
 // one the playground and the VS Code extension write with too.
 export function viewChain(design, indent = 4) {
   // on 7.02 the variable is declared at the top of the method (buildClass)
-  const { lines, owners } = writeChain(viewTree(design), { indent, assignment: releaseOf(design) === '702' ? 'view = ' : 'DATA(view) = ' });
+  const options = { indent, assignment: releaseOf(design) === '702' ? 'view = ' : 'DATA(view) = ' };
+  // A text is cut into pieces of PIECE_WIDTH characters, which fits any line
+  // of a view of usual depth. Where a control sits so deep that a line of
+  // its texts passes 255, the writer - which lays the lines out, and alone
+  // knows their columns - is asked again with narrower pieces for that
+  // control: by what its longest line is over, and by half where that
+  // changed nothing (the text was shorter than a piece). A control whose
+  // longest line is as long in the end as it was holds no text to cut there
+  // (a binding, the call itself): it gets its pieces back, and longLines( )
+  // reports the line.
+  const widths = new Map();
+  const write = () => writeChain(viewTree(design, widths), options);
+  const overOf = ({ lines: all, owners: by }) => {
+    const over = new Map();
+    all.forEach((line, i) => {
+      const id = by[i] && by[i].id;
+      if (id && line.length > MAX_LINE) over.set(id, Math.max(over.get(id) || 0, line.length - MAX_LINE));
+    });
+    return over;
+  };
+  let written = write();
+  const first = new Map();
+  const last = new Map();
+  for (let round = 0; round < 8; round++) {
+    let narrowed = false;
+    for (const [id, by] of overOf(written)) {
+      if (!first.has(id)) first.set(id, by);
+      const now = widths.get(id) ?? PIECE_WIDTH;
+      if (now <= MIN_PIECE_WIDTH) continue;
+      widths.set(id, Math.max(MIN_PIECE_WIDTH, last.get(id) === by ? now >> 1 : now - by));
+      last.set(id, by);
+      narrowed = true;
+    }
+    if (!narrowed) break;
+    written = write();
+  }
+  let undone = false;
+  for (const [id, by] of overOf(written)) {
+    if (by >= first.get(id) && widths.delete(id)) undone = true;
+  }
+  if (undone) written = write();
+  const { lines, owners } = written;
   // which design node each line belongs to, for the code view that links
   // a line to its control - a blank line belongs to none
   lines.nodeIds = lines.map((line, i) => (line === '' ? null : owners[i] ? owners[i].id : 'root'));
@@ -274,6 +384,9 @@ function seedRows(fields, rowsIn) {
   ]);
 }
 
+// a row on one line; one that sets nothing is an initial line ( )
+const rowText = (cells) => (cells.length ? `( ${cells.map(([n, v]) => `${n} = ${v}`).join(' ')} )` : '( )');
+
 // one row with a nested table in it, one field per line: ( a = 1
 // nodes = VALUE #( ( ... ) ( ... ) ) ) over several lines
 function nestedRowLines(cells, indent, tail) {
@@ -289,13 +402,9 @@ function nestedRowLines(cells, indent, tail) {
       const inner = indent + '    ';
       v.rows.forEach((row, i) => {
         const rowTail = i === v.rows.length - 1 ? ` )${last ? ` )${tail}` : ''}` : '';
-        if (row.every(([, x]) => typeof x === 'string') && inner.length + 2 + row.map(([a, b]) => `${a} = ${b}`).join(' ').length + 2 + rowTail.length <= MAX_LINE) {
-          lines.push(`${inner}( ${row.map(([a, b]) => `${a} = ${b}`).join(' ')} )${rowTail}`);
-        } else if (row.length) {
-          lines.push(...nestedRowLines(row, inner, rowTail));
-        } else {
-          lines.push(`${inner}( )${rowTail}`);
-        }
+        const one = row.every(([, x]) => typeof x === 'string') ? `${inner}${rowText(row)}${rowTail}` : null;
+        if (one !== null && one.length <= MAX_LINE) lines.push(one);
+        else lines.push(...nestedRowLines(row, inner, rowTail));
       });
     }
   });
@@ -314,9 +423,9 @@ function seedTable(attr) {
     rows.forEach((r, i) => {
       const tail = i === rows.length - 1 ? '.' : '';
       const rowTail = tail ? ' ).' : '';
-      const one = `        ( ${r.map(([n, v]) => `${n} = ${v}`).join(' ')} )${rowTail}`;
+      const one = `        ${rowText(r)}${rowTail}`;
       // an all-scalar row on one line only while it fits, else one field per line
-      if (r.every(([, v]) => typeof v === 'string') && (!r.length || one.length <= MAX_LINE)) lines.push(one);
+      if (r.every(([, v]) => typeof v === 'string') && one.length <= MAX_LINE) lines.push(one);
       else lines.push(...nestedRowLines(r, '        ', rowTail));
     });
     return lines;
@@ -391,9 +500,11 @@ function seedTable702(attr, names) {
         if (val === null) continue;
         const head = `    ${`${v}-${f.name.toLowerCase()}`.padEnd(w)} = `;
         // a long text in pieces, so no line passes 255
-        const [first, ...rest] = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
-        lines.push(`${head}${first}${rest.length ? '' : '.'}`);
-        rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        const pieces = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
+        for (const [first, ...rest] of operandGroups(`${v}-${f.name.toLowerCase()}`, pieces)) {
+          lines.push(`${head}${first}${rest.length ? '' : '.'}`);
+          rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        }
       }
       for (const f of nested) {
         if ((r[f.name] || []).length) emitRows(r[f.name], f.fields || [], [...path, f.name], `${v}-${f.name.toLowerCase()}`, f.name.toLowerCase());
@@ -408,6 +519,14 @@ function seedTable702(attr, names) {
 
 export function generateClass(design) {
   return buildClass(design).source;
+}
+
+// The lines of a class source ABAP does not take - more than 255
+// characters: [{ line, length }], the line counted from 1
+export function longLines(source) {
+  const out = [];
+  source.split('\n').forEach((text, i) => { if (text.length > MAX_LINE) out.push({ line: i + 1, length: text.length }); });
+  return out;
 }
 
 // The class source with, per line, the design node it belongs to (null for
@@ -431,7 +550,9 @@ function buildClass(design) {
   const seed = [];
   for (const a of scalars) {
     const v = abapValue(a.type, a.value, release);
-    if (v !== null) seed.push(`    ${a.name} = ${v}.`);
+    if (v === null) continue;
+    if (!v.startsWith(PIECES)) { seed.push(`    ${a.name} = ${v}.`); continue; }
+    for (const group of operandGroups(a.name, v.slice(1).split(PIECE))) seed.push(`    ${a.name} = ${PIECES}${group.join(PIECE)}.`);
   }
   const seedDecls = [];
   if (old) {
@@ -555,10 +676,17 @@ function xmlText(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
 }
 
+// A short text of the repository: one line of at most 60 characters, without
+// the characters XML forbids, cut before a surrogate pair rather than in it
+function shortText(s, fallback) {
+  const line = (t) => String(t || '').replace(/[\r\n\t]+/g, ' ').replace(XML_FORBIDDEN, '').trim().slice(0, 60).replace(/\p{Cs}$/u, '').trim();
+  return line(s) || line(fallback);
+}
+
 // The .clas.xml abapGit writes: with the BOM, LF line ends and a final
 // newline - anything else comes back as a diff on the first pull
 export function generateClassXml(design) {
-  const desc = (design.description || design.className).slice(0, 60);
+  const desc = shortText(design.description, design.className);
   return '﻿' + [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<abapGit version="v1.0.0" serializer="LCL_OBJECT_CLAS" serializer_version="v1.0.0">',
@@ -594,14 +722,14 @@ export function generateAbapGitXml() {
   ].join('\n') + '\n';
 }
 
-export function generatePackageXml(text) {
+export function generatePackageXml(text, fallback = 'abap2UI5 app') {
   return '﻿' + [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<abapGit version="v1.0.0" serializer="LCL_OBJECT_DEVC" serializer_version="v1.0.0">',
     ' <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">',
     '  <asx:values>',
     '   <DEVC>',
-    `    <CTEXT>${xmlText(String(text).slice(0, 60))}</CTEXT>`,
+    `    <CTEXT>${xmlText(shortText(text, fallback))}</CTEXT>`,
     '   </DEVC>',
     '  </asx:values>',
     ' </asx:abap>',
@@ -613,7 +741,7 @@ export function generatePackageXml(text) {
 export function abapGitFiles(design) {
   return {
     '.abapgit.xml': generateAbapGitXml(),
-    'src/package.devc.xml': generatePackageXml(design.description || design.className),
+    'src/package.devc.xml': generatePackageXml(design.description, design.className),
     [`src/${fileName(design.className, 'clas.abap')}`]: generateClass(design),
     [`src/${fileName(design.className, 'clas.xml')}`]: generateClassXml(design),
   };

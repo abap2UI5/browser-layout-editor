@@ -48,6 +48,11 @@ const viewOf = (body) => body.S_FRONT?.VIEWS?.MAIN?.XML;
 // .onEvent('NAME') - the same event, so both become EVENT(NAME)
 const events = (xml) => xml.replace(/"\.eB\(\['([A-Z0-9_]+)'\]\)"/g, '"EVENT($1)"').replace(/"\.onEvent\('([A-Z0-9_]+)'\)"/g, '"EVENT($1)"');
 const flat = (xml) => xml.replace(/>\s+</g, '><');
+// The attributes an opened class keeps as ABAP (src/clas.js) are the
+// class's own: its view has them, the design has no value for them. They
+// are in the view, and left out of the comparison with the design
+const keptNames = (d) => [...new Set(Object.values((d.abap && d.abap.raw) || {}).flat().map((a) => a.name))];
+const without = (xml, names) => names.reduce((x, name) => x.replace(new RegExp(` ${name}="[^"]*"`, 'g'), ''), xml);
 
 let failed = 0;
 for (const [id, d] of designs) {
@@ -56,7 +61,9 @@ for (const [id, d] of designs) {
     assert.equal(first.S_FRONT.APP, d.className, 'the app that answered');
     const xml = viewOf(first);
     assert.ok(xml, `no view in the response: ${JSON.stringify(first).slice(0, 400)}`);
-    assert.equal(events(xml), events(flat(toXml(d))), 'the view');
+    const kept = keptNames(d);
+    for (const name of kept) assert.ok(xml.includes(` ${name}="`), `the attribute ${name}, kept as ABAP, is in the view`);
+    assert.equal(events(without(xml, kept)), events(without(flat(toXml(d)), kept)), 'the view');
     assert.deepEqual(first.MODEL ?? {}, previewModel(d), 'the model');
     let draft = first.S_FRONT.ID;
     for (const ev of collectEvents(d)) {

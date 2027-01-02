@@ -1,12 +1,12 @@
 // Editing the text of a control where it is: a double-click on the canvas
 // opens a field over the control for its text (title, header text, …);
 // every keystroke is an edit, Enter or a click elsewhere keeps it, Escape
-// takes it back. A text bound to an attribute shows that attribute's
+// takes it back (Shift+Enter: a line of a text that has several). A text bound to an attribute shows that attribute's
 // value: the field edits the value (the Data tab's), not the binding.
 import { getControl } from '../catalog.js';
 import { findNode } from '../model.js';
 import { state, commit, undo } from './store.js';
-import { $, h, toast, displayType } from './dom.js';
+import { $, h, textField, toast, displayType, composing } from './dom.js';
 import { frameToPage } from './preview.js';
 
 // the properties that are a control's text, the first it has wins
@@ -54,7 +54,7 @@ export function openInlineEdit(id, rect) {
   const frame = $('#preview').getBoundingClientRect();
   const at = frameToPage(Math.max(0, rect.left), Math.max(0, rect.top));
   let edited = false;
-  const input = h('input', {
+  const input = textField({
     class: 'inline-edit',
     value: start,
     spellcheck: 'true',
@@ -72,17 +72,22 @@ export function openInlineEdit(id, rect) {
       if (state.rev !== rev) edited = true;
     },
     onkeydown: (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); close(); }
+      // the keys of an input method that composes a word are its own
+      if (composing(e)) return;
+      // Ctrl+S and Ctrl+K are the editor's here too, never the browser's
+      if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+      if (e.key === 'Enter' && !(e.shiftKey && input.tagName === 'TEXTAREA')) { e.preventDefault(); close(); }
       // Escape: the text as it was - the edit is one undo step, taken back
       else if (e.key === 'Escape') { e.preventDefault(); const back = edited; close(); if (back) undo(); }
     },
     onblur: () => close(),
   });
-  input.style.left = `${at.x}px`;
+  const width = Math.max(140, Math.min(rect.width * at.z, frame.right - at.x));
+  // wider than a small control at the right edge of a phone: on screen
+  input.style.left = `${Math.max(0, Math.min(at.x, window.innerWidth - width - 4))}px`;
   input.style.top = `${at.y}px`;
-  input.style.width = `${Math.max(140, Math.min(rect.width * at.z, frame.right - at.x))}px`;
-  input.style.height = `${Math.max(28, Math.min(rect.height * at.z, 44))}px`;
+  input.style.width = `${width}px`;
+  input.style.height = `${Math.max(28, Math.min(rect.height * at.z, 44), input.rows ? input.rows * 20 + 12 : 0)}px`;
   document.body.append(input);
   field = input;
   input.focus();

@@ -26,8 +26,15 @@
 // it does) are kept with their control as raw ABAP
 // (`design.abap.raw`, by node id) and written back into the regenerated
 // chain - unless the editor sets that attribute itself, or the control is
-// deleted. A public attribute of a type the data panel has no editor for
-// stays in the class untouched. All of it is in the report.
+// deleted. So is a binding the design would not write again: of a
+// structure's component, of an attribute the Data tab has no type for, in a
+// text the editor reads as an expression without the attribute - a literal
+// path in its place would leave the data out of the app's model. And an
+// event of a name the editor gives none (`back`). A copy of a control takes
+// its kept ABAP along. A public attribute of a type the data panel has no
+// editor for stays in the class untouched - every name the class declares
+// is known (`design.abap.declared`), so the editor declares none twice. All
+// of it is in the report.
 //
 // The export patches rather than generates: the design remembers the source
 // and where its chain was (`design.abap`), the chain is written again in the
@@ -35,10 +42,19 @@
 // declared at the end of the PUBLIC SECTION, and an event the editor named
 // gets its WHEN branch in the CASE of on_event. A design without `abap` is
 // generated as always.
+// The chain is written as ONE statement, which declares one variable: the
+// one the class renders the view from - `page` where a split chain ends in
+// `page->stringify( )` (two of them: the import refuses). An attribute kept
+// as ABAP stands on the line of its call; one that would pass 255
+// characters there is written in the lines its author wrote it in.
+// model_init stays the author's: sample values set in the editor that the
+// class does not seed show on the canvas only, and the export's notes name
+// them. problems( ) is validate( ) of the design plus what only the written
+// class shows - a line longer than ABAP takes.
 
-import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf } from './abap.js';
-import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr } from './xml.js';
-import { collectEvents, tableTypes, typeName, clone, walk } from './model.js';
+import { viewChain, generateClassMap, abapGitFiles, abapType, abapString, fileName, releaseOf, longLines, valueOperand, MAX_LINE } from './abap.js';
+import { fromXml, importReport, escapeXml, escapeBindingLiteral, isSetValue, keepsPrefixedAttr, namespaceUri } from './xml.js';
+import { collectEvents, tableTypes, typeName, clone, walk, validate, previewModel, checkEventName, prefixFor } from './model.js';
 
 // ------------------------------------------------------------- scanning
 
@@ -157,7 +173,10 @@ function literalText(token) {
   // what stands between them (`a` && `b`), which concatText( ) reads
   const inner = t.slice(1, -1).split(q + q);
   if (inner.some((part) => part.includes(q))) return undefined;
-  return inner.join(q);
+  // a text field literal ('...') loses its trailing blanks where ABAP makes
+  // a string of it - as a parameter, and as an operand of && - a string
+  // literal (`...`) keeps them
+  return q === "'" ? inner.join(q).replace(/ +$/, '') : inner.join(q);
 }
 
 // the body of a string template as text, or undefined when it embeds an
@@ -187,6 +206,20 @@ function oneLine(abap) {
     if (/\s/.test(mask[i]) && mask[i] !== '\x01') { if (!out.endsWith(' ')) out += ' '; } else out += t[i];
   }
   return out.trim();
+}
+
+// An ABAP operand that runs over several lines, as the lines it is written
+// back in: without its comments (a `*` comment would leave its first
+// column when the chain writer re-anchors the value), no blanks at a line's
+// end, no empty lines. Undefined for an operand on one line - oneLine( )
+// is all there is to it then
+function ownLines(abap) {
+  const t = abap.trim();
+  const mask = maskSource(t);
+  let bare = '';
+  for (let i = 0; i < t.length; i++) bare += mask[i] === '\x01' ? t[i] : mask[i];
+  const lines = bare.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  return lines.length > 1 ? lines.join('\n') : undefined;
 }
 
 // a literal, or literals joined with && (the way a long text is written),
@@ -220,8 +253,18 @@ export function readViewChain(source) {
   if (first < 0) return { ok: false, why: 'Nothing here builds a view with z2ui5_cl_ui5_view_builder.' };
   if (statements.some((s, i) => i > first && buildsView(s))) return { ok: false, why: 'This class builds more than one view - the editor edits one.' };
 
+  // a statement as a reason names it: its first line of code
+  const said = (s) => {
+    const from = s.start + mask.slice(s.start, s.end).search(/\S/);
+    return source.slice(from, s.end).split('\n')[0].trim().slice(0, 40);
+  };
+  const assign = 'start it with DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ) in the ABAP first.';
+
   const root = { name: '', ns: '', attrs: [], children: [], parent: null };
   const vars = new Map();
+  // how each variable of the chain is declared: inline (`DATA(page)`,
+  // `FINAL(page)`), or before the chain (null)
+  const inline = new Map();
   let regionStart = null;
   let regionEnd = null;
   let variable = null;
@@ -231,16 +274,16 @@ export function readViewChain(source) {
     const st = statements[i];
     const text = mask.slice(st.start, st.end);
     if (i > first && /\bstringify\s*\(/i.test(text)) { stop = i; break; }
-    const m = /^(\s*)((?:DATA\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
+    const m = /^(\s*)((?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
     if (!m) {
-      if (i === first) return { ok: false, why: 'The chain does not start with a plain assignment.' };
+      if (i === first) return { ok: false, why: `The chain does not start with a plain assignment (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
     const target = m[5].toLowerCase();
     const isFactory = target === FACTORY;
     if (!isFactory && !vars.has(target)) {
-      if (i === first) return { ok: false, why: 'The chain does not start with the factory.' };
+      if (i === first) return { ok: false, why: `The chain is part of another statement (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
@@ -276,22 +319,52 @@ export function readViewChain(source) {
       cursor = applied.cursor;
       at = close + 1;
     }
-    if (declared) vars.set(declared, cursor);
+    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, m[3] ? `${/^\s*FINAL/i.test(text) ? 'FINAL' : 'DATA'}(${declared})` : null); }
     regionEnd = st.end;
   }
-  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
   // the view goes on after a statement of another kind (an IF around part
   // of it): what comes after is not read, and the export, which writes the
   // view over the statements it read, would leave it calling a variable it
   // no longer declares - refused, not half imported
+  // The export writes the chain as ONE statement, so one variable is all it
+  // declares. stringify( ) renders the whole view whichever element it is
+  // called on, so the statement may as well declare the variable the class
+  // renders from (`page->stringify( )`, page declared by a later statement
+  // of the chain) - `head`, the text in front of its ` = `. Two of them it
+  // cannot declare
+  const rendered = new Set();
   for (let i = stop; i < statements.length; i++) {
     const text = mask.slice(statements[i].start, statements[i].end);
     if (/^\s*ENDMETHOD\b/i.test(text)) break;
-    if (/\bstringify\s*\(/i.test(text)) continue;
-    const used = [...vars.keys()].find((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
-    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${source.slice(statements[stop].start, statements[stop].end).trim().split('\n')[0].slice(0, 40)}) - the editor reads a chain without branches.` };
+    const uses = [...vars.keys()].filter((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
+    if (/\bstringify\s*\(/i.test(text)) { uses.forEach((v) => rendered.add(v)); continue; }
+    const used = uses[0];
+    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${said(statements[stop])}) - the editor reads a chain without branches.` };
+    // handed to something else - `add_table( page )`, `lo_box = page` -, which
+    // builds on the view where this does not see it
+    const handed = [...vars.keys()].find((v) => new RegExp(`[(=]\\s*${v}\\s*[.,)\\s](?!\\s*=(?!=))`, 'i').test(text));
+    if (handed) return { ok: false, why: `The view is built on elsewhere (${handed} in ${said(statements[i])}) - the editor reads a chain that is complete in one place.` };
   }
-  return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: variable || 'view' };
+  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
+  // a variable that outlives the method - an attribute of the class - another
+  // method may build on
+  const before = mask.slice(0, regionStart);
+  const local = before.split(/\bMETHOD\b/i).pop();
+  const outside = `${before}\n${mask.slice(regionEnd)}`;
+  for (const [v, how] of inline) {
+    if (how || new RegExp(`\\b${v}\\s+TYPE\\b`, 'i').test(local)) continue;
+    if (new RegExp(`(^|[^\\w>-]|\\bme->)${v}\\s*->\\s*(ele|tag|a|end)\\s*\\(`, 'i').test(outside)) {
+      return { ok: false, why: `The view is built on elsewhere (${v}->, an attribute of the class) - the editor reads a chain that is complete in one place.` };
+    }
+  }
+  const named = variable || 'view';
+  const others = [...rendered].filter((v) => v !== named);
+  if (others.length > 1 || (others.length && rendered.has(named))) {
+    return { ok: false, why: `The view is rendered from more than one variable (${[...rendered].join(', ')}) - the editor writes the chain as one statement, which declares one.` };
+  }
+  const from = others[0] || named;
+  const head = others.length || /^FINAL/.test(inline.get(from)) ? inline.get(from) || from : undefined;
+  return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: named, ...(head ? { head } : {}) };
 }
 
 // the named arguments (n, ns, v, b, t) of one call, or the positional one
@@ -332,7 +405,9 @@ function apply(cursor, method, args) {
     const name = (args.n || args.positional || {}).text;
     if (name === undefined) return { ok: false, why: 'An element is added under a name that is not a literal.' };
     if (args.ns && args.ns.text === undefined) return { ok: false, why: 'A namespace prefix is not a literal.' };
-    const node = { name, ns: args.ns ? args.ns.text : '', attrs: [], children: [], parent: cursor };
+    // `mvc:View` without ns: the builder writes the name as it is
+    const colon = args.ns ? -1 : name.indexOf(':');
+    const node = { name: name.slice(colon + 1), ns: args.ns ? args.ns.text : name.slice(0, Math.max(colon, 0)), attrs: [], children: [], parent: cursor };
     cursor.children.push(node);
     return { ok: true, cursor: method === 'ele' ? node : cursor };
   }
@@ -363,6 +438,7 @@ function apply(cursor, method, args) {
     if (!cursor.parent) return { ok: false, why: 'The chain ascends past its own root.' };
     return { ok: true, cursor: cursor.parent };
   }
+  if (method === 'stringify') return { ok: false, why: 'The chain is rendered in the statement that builds it - assign it to a variable and call view->stringify( ) in a statement of its own first.' };
   return { ok: false, why: `${method}( ) is not one of the builder's calls.` };
 }
 
@@ -380,11 +456,15 @@ function attrValue(attr) {
     return null;
   }
   if (attr.text !== undefined) return { xml: attr.key === 't' ? escapeBindingLiteral(attr.text) : attr.text };
-  const ev = /^client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/.exec(raw);
-  if (ev) return { event: literalText(ev[1]) };
+  // an event of a name the editor gives one (A-Z, 0-9, _): any other - `back`,
+  // `BtnSave` - is the class's own, and kept as the ABAP it is
+  const ev = /^(?:me->)?client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/i.exec(raw);
+  if (ev) return checkEventName(literalText(ev[1])) ? null : { event: literalText(ev[1]) };
   const bind = bindPath(raw);
   if (bind) return { xml: `{${bind}}` };
-  if (raw[0] === '|' && raw[raw.length - 1] === '|') return templateText(raw.slice(1, -1));
+  // one template, whole - `|a| && x && |b|` starts and ends like one, and is
+  // a concatenation
+  if (raw[0] === '|' && closingTemplate(raw, 0) === raw.length) return templateText(raw.slice(1, -1));
   return concatBindText(raw);
 }
 
@@ -443,12 +523,12 @@ function templateText(body) {
 // call as older classes spell it -> /S/F when `bare` is allowed; null for
 // every other call
 function bindPath(expr, bare = false) {
-  const m = /^client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/s.exec(expr);
+  const m = /^(?:me->)?client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/is.exec(expr);
   if (!m) return null;
   const inner = m[2];
   let name = null;
-  let isBare = m[1] === '_path';
-  if (/^(me->)?\w+(-\w+)*$/.test(inner)) name = inner;
+  let isBare = /^_path$/i.test(m[1] || '');
+  if (/^(me->)?\w+(-\w+)*$/i.test(inner)) name = inner;
   else {
     const named = /^val\s*=\s*((?:me->)?\w+(?:-\w+)*)(\s+path\s*=\s*abap_true)?$/i.exec(inner);
     if (!named) return null;
@@ -473,6 +553,80 @@ const VIEW_FIXED = { displayBlock: 'true', height: '100%' };
 // `dropped`
 const RAW_MARK = 'le:raw';
 
+// an attribute as it is kept: `abap` is the operand on one line - what the
+// report shows; one the author wrote over several lines goes back in those
+// (`lines`)
+function keptAs(a) {
+  const lines = ownLines(a.raw);
+  return { name: a.name, key: a.key, abap: oneLine(a.raw), ...(lines ? { lines } : {}) };
+}
+
+// maskSource( ), with the expressions a string template embeds ({ ... })
+// as the code they are: what a template computes is ABAP like any other,
+// only the text around it is a literal
+export function maskCode(source) {
+  const mask = maskSource(source).split('');
+  let at = 0;
+  while (at < source.length) {
+    const ch = source[at];
+    if (mask[at] !== '\x01') { at += 1; continue; }
+    if (ch !== '|') { at = Math.max(at + 1, closingQuote(source, at, ch)); continue; }
+    const end = closingTemplate(source, at);
+    let i = at + 1;
+    while (i < end - 1) {
+      if (source[i] === '\\') { i += 2; continue; }
+      if (source[i] !== '{') { i += 1; continue; }
+      // to the brace that closes the expression: not one in a literal or
+      // in a template inside it
+      let close = i + 1;
+      while (close < end - 1 && source[close] !== '}') {
+        const c = source[close];
+        close = c === "'" || c === '`' ? closingQuote(source, close, c) : c === '|' ? closingTemplate(source, close) : close + 1;
+      }
+      const inner = maskCode(source.slice(i + 1, close));
+      for (let k = 0; k < inner.length; k++) mask[i + 1 + k] = inner[k];
+      i = close + 1;
+    }
+    at = Math.max(at + 1, end);
+  }
+  return mask.join('');
+}
+
+// the attributes ABAP binds: the paths of its client->_bind( ),
+// _bind_path( ) and _bind_edit( ) calls - those in the expressions a
+// string template embeds too -, sorted; null when one of them is a call the
+// editor does not read
+function boundPaths(abap) {
+  const mask = maskCode(abap);
+  const paths = [];
+  for (const m of mask.matchAll(/client->_bind\w*\(/gi)) {
+    const close = closingParen(mask, m.index + m[0].length - 1, mask.length);
+    if (close < 0) return null;
+    const call = abap.slice(m.index, close + 1);
+    const path = bindPath(call, true) || bindPath(call, false);
+    if (!path) return null;
+    paths.push(path);
+  }
+  return paths.sort().join(' ');
+}
+
+// Whether `client` is a name the method that builds the view can use: the
+// method is main (its parameter), or it calls client-> itself. A class that
+// holds its client under another name (mo_client) has none - and a
+// client->_bind( ) written into its chain would not compile
+let scopeOf = { source: null, at: -1, client: true };
+function clientInScope(source, at) {
+  if (scopeOf.source !== source || scopeOf.at !== at) {
+    const mask = maskCode(source);
+    let from = -1;
+    for (const m of mask.slice(0, at).matchAll(/\bMETHOD\s+(\S+?)\s*\./gi)) from = m.index;
+    const end = /\bENDMETHOD\b/i.exec(mask.slice(at));
+    const body = from < 0 ? '' : mask.slice(from, end ? at + end.index : mask.length);
+    scopeOf = { source, at, client: from < 0 || /^METHOD\s+z2ui5_if_app~main\b/i.test(body) || /\bclient->/i.test(body) };
+  }
+  return scopeOf.client;
+}
+
 function chainToXml(root, raw, dropped) {
   const lines = [];
   // the namespaces the View declares: a prefixed attribute fromXml( ) keeps
@@ -491,6 +645,7 @@ function chainToXml(root, raw, dropped) {
     const here = `${path}/${tag}`;
     const attrs = [];
     const kept = [];
+    const bound = [];
     for (const a of node.attrs) {
       if (depth === 0) {
         // the View: its namespaces are what fromXml( ) needs, the rest is the generator's
@@ -500,11 +655,22 @@ function chainToXml(root, raw, dropped) {
         continue;
       }
       const v = attrValue(a);
-      if (!v || a.name === 'id' || rawPrefixed(a.name) || (a.name.includes(':') && v.event !== undefined)) { kept.push({ name: a.name, key: a.key, abap: oneLine(a.raw) }); continue; }
+      if (!v || a.name === 'id' || rawPrefixed(a.name) || (a.name.includes(':') && v.event !== undefined)) {
+        kept.push(keptAs(a));
+        continue;
+      }
       if (v.event !== undefined) attrs.push(`${a.name}=".onEvent('${v.event}')"`);
-      else attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
+      else {
+        attrs.push(`${a.name}="${escapeXml(v.xml)}"`);
+        // a value ABAP computes - a client->_bind...( ) in it: it stays in
+        // the design only when the design writes those calls again
+        // (fromClass), else it is kept as ABAP like the ones above. And a
+        // literal that names a path stays a value of the design only where
+        // the design may write client-> for it
+        if (a.key !== 'b' && (a.text === undefined || a.text.includes('/'))) bound.push({ ...keptAs(a), literal: a.text !== undefined });
+      }
     }
-    if (kept.length) { attrs.push(`${RAW_MARK}="${raw.length}"`); raw.push({ control: tag, attrs: kept }); }
+    if (kept.length || bound.length) { attrs.push(`${RAW_MARK}="${raw.length}"`); raw.push({ control: tag, attrs: kept, bound }); }
     const pad = '  '.repeat(depth);
     const open = `${pad}<${tag}${attrs.length ? ' ' + attrs.join(' ') : ''}`;
     if (!node.children.length) { lines.push(`${open}/>`); return; }
@@ -545,11 +711,22 @@ function elementsOf(text, keyword) {
   return out.filter(Boolean);
 }
 
+// The definition of the class that builds the view, as its match (index, and
+// the name in [1]): a source may hold a helper class in front of it, and a
+// `CLASS lcl_x DEFINITION DEFERRED.` announces one and defines none. The
+// first definition where no implementation holds the chain
+function appClass(mask) {
+  const defs = [...mask.matchAll(/\bCLASS\s+(\S+)\s+DEFINITION\b(?!\s+(?:DEFERRED|LOAD|LOCAL\s+FRIENDS)\b)/gi)];
+  const chain = mask.toLowerCase().indexOf(FACTORY);
+  const impl = [...mask.slice(0, Math.max(chain, 0)).matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\b/gi)].pop();
+  return (impl && defs.find((d) => d[1].toLowerCase() === impl[1].toLowerCase())) || defs[0] || null;
+}
+
 // The attributes of the PUBLIC SECTION, with the structures the TYPES
 // declare; what the editor cannot type is listed in `skipped`
 export function readPublicSection(source) {
   const mask = maskSource(source);
-  const def = /\bCLASS\s+(\S+)\s+DEFINITION\b[\s\S]*?\.\s*/i.exec(mask);
+  const def = appClass(mask);
   if (!def) return null;
   const pub = /\bPUBLIC\s+SECTION\s*\./i.exec(mask.slice(def.index));
   if (!pub) return null;
@@ -566,21 +743,31 @@ export function readPublicSection(source) {
   const attributes = [];
   const declared = [];
   const skipped = [];
+  // a structure type that is open (TYPES BEGIN OF ... END OF), and a
+  // structure that is declared as data (DATA BEGIN OF ... END OF): `depth`
+  // counts the ones nested in it
   let open = null;
+  let struct = null;
   for (const st of statementsOf(mask, from, to)) {
-    // the statement without its comments (blank on the mask), literals kept
+    // the statement without its comments (blank on the mask) and its
+    // pragmas (##NEEDED), literals kept
+    const pragmas = [...mask.slice(st.start, st.end).matchAll(/##\w+(\[\w*\])?/g)].map((m) => [st.start + m.index, st.start + m.index + m[0].length]);
     let text = '';
-    for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' ? ' ' : source[i];
-    text = text.replace(/\s+/g, ' ').trim();
+    for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' || pragmas.some(([a, b]) => i >= a && i < b) ? ' ' : source[i];
+    text = oneLine(text).replace(/ \.$/, '.');
     const types = elementsOf(text, 'TYPES');
     if (types) {
       for (const el of types) {
         const begin = /^BEGIN OF (\w+)$/i.exec(el);
         const end = /^END OF (\w+)$/i.exec(el);
-        if (begin) { open = { name: begin[1].toUpperCase(), fields: [] }; continue; }
-        if (end) { if (open) structures.set(open.name, open.fields); open = null; continue; }
+        // a structure inside the structure: more than the Data tab's fields
+        if (begin) { if (open) { open.partial = true; open.depth += 1; } else open = { name: begin[1].toUpperCase(), fields: [], depth: 1 }; continue; }
+        if (end) {
+          if (open && (open.depth -= 1) === 0) { structures.set(open.name, open.partial ? null : open.fields); open = null; }
+          continue;
+        }
         const comp = /^(\w+) TYPE (.+)$/i.exec(el);
-        if (!comp) continue;
+        if (!comp) { if (open) open.partial = true; continue; }
         if (open) open.fields.push({ name: comp[1], type: comp[2] });
         else {
           const tab = /^(?:STANDARD |SORTED |HASHED )?TABLE OF (\w+)/i.exec(comp[2]);
@@ -589,21 +776,46 @@ export function readPublicSection(source) {
       }
       continue;
     }
-    const data = elementsOf(text, 'DATA');
-    if (!data) continue;
-    for (const el of data) {
-      const m = /^(\w+) TYPE (.+?)(?: VALUE (.+?))?(?: READ-ONLY)?$/i.exec(el);
-      if (!m) continue;
-      const name = m[1].toLowerCase();
-      declared.push(name);
-      const attr = attributeOf(name, m[2]);
-      if (attr) {
-        if (m[3] && attr.type !== 'table') attr.value = seedValue(attr.type, m[3]) ?? '';
-        attributes.push(attr);
-      } else skipped.push({ name, type: m[2] });
+    // INCLUDE TYPE inside an open structure: components the TYPES do not show
+    if (open && /^INCLUDE\b/i.test(text)) { open.partial = true; continue; }
+    for (const kind of ['DATA', 'CLASS-DATA', 'CONSTANTS']) {
+      for (const el of elementsOf(text, kind) || []) declare(el, kind);
     }
   }
   return { attributes, declared, skipped, insertAt };
+
+  // One element of a DATA, CLASS-DATA or CONSTANTS statement. Every name it
+  // declares is in `declared` - the class has it, the editor must not
+  // declare it again; an attribute the Data tab has a type for is one of
+  // the design, every other is `skipped`, the class's own
+  function declare(el, kind) {
+    const begin = /^BEGIN OF (\w+)/i.exec(el);
+    if (begin) { if (struct) struct.depth += 1; else struct = { name: begin[1].toLowerCase(), depth: 1 }; return; }
+    if (/^END OF \w+/i.test(el)) {
+      if (struct && (struct.depth -= 1) === 0) {
+        declared.push(struct.name);
+        if (kind !== 'CONSTANTS') skipped.push({ name: struct.name, type: 'a structure' });
+        struct = null;
+      }
+      return;
+    }
+    // a component of the structure that is open, not an attribute
+    if (struct) return;
+    const word = /^\w+/.exec(el);
+    if (!word) return;
+    const name = word[0].toLowerCase();
+    declared.push(name);
+    if (kind === 'CONSTANTS') return;
+    const m = /^(\w+) TYPE (.+?)(?: VALUE (.+?))?(?: READ-ONLY)?$/i.exec(el);
+    const attr = kind === 'DATA' && m ? attributeOf(name, m[2]) : null;
+    if (attr) {
+      if (m[3] && attr.type !== 'table') attr.value = seedValue(attr.type, m[3]) ?? '';
+      attributes.push(attr);
+      return;
+    }
+    const type = m ? m[2] : el.slice(word[0].length).trim() || 'c';
+    skipped.push({ name, type: kind === 'CLASS-DATA' ? `${type}, static` : type });
+  }
 
   function attributeOf(name, type) {
     const scalar = scalarType(type);
@@ -660,14 +872,17 @@ function seedValue(type, operand) {
 }
 
 // The seeds of the attributes: `name = operand.` for a scalar, `name =
-// VALUE #( ( f = v ... ) ... ).` for a table - read from model_init when
-// the class has one, else from the whole implementation
+// VALUE #( ( f = v ... ) ... ).` for a table, or its rows added one by one
+// (APPEND, INSERT ... INTO TABLE) - read from model_init when the class has
+// one, else from the whole implementation
 export function readSeeds(source, attributes) {
   const mask = maskSource(source);
-  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const name = (appClass(mask) || [])[1];
+  const impl = [...mask.matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\s*\./gi)].find((m) => !name || m[1].toLowerCase() === name.toLowerCase());
   let from = impl ? impl.index : 0;
-  let to = mask.length;
-  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from));
+  const endclass = /\bENDCLASS\s*\./i.exec(mask.slice(from));
+  let to = impl && endclass ? from + endclass.index : mask.length;
+  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from, to));
   if (init) {
     from += init.index + init[0].length;
     const end = /\bENDMETHOD\s*\./i.exec(mask.slice(from));
@@ -677,54 +892,113 @@ export function readSeeds(source, attributes) {
   const notes = [];
   // the 7.02 form of the rows: fields set on a work area, the work area
   // APPENDed to the table (or to a table field of an outer work area),
-  // CLEARed for the next row - kept as operands until the APPEND to the
-  // attribute says which fields, and so which types, they are
+  // CLEARed for the next row (one that is not keeps its fields, as ABAP
+  // does) - kept as operands until the APPEND to the attribute says which
+  // fields, and so which types, they are
   const work = new Map();
   const workArea = (name) => { if (!work.has(name)) work.set(name, {}); return work.get(name); };
+  // rows added one by one belong to what the app starts with in model_init,
+  // or in the method that fills the table - an event that adds a row does not
+  let method = 1;
+  const startsWith = (attr) => (attr.seeded ? attr.seeded === method : !!init);
+  // how many loops are open: what one adds is no row of literals
+  let loops = 0;
+  const looped = new Set();
+  const inLoop = (attr) => {
+    if (loops && !looped.has(attr)) { looped.add(attr); notes.push(`${attr.name}: a loop adds rows to it, they are left out`); }
+    return loops > 0;
+  };
   for (const st of statementsOf(mask, from, to)) {
     const text = mask.slice(st.start, st.end);
+    if (/^\s*METHOD\s/i.test(text)) { method += 1; loops = 0; continue; }
+    if (/^\s*(LOOP|DO|WHILE)\b/i.test(text)) { loops += 1; continue; }
+    if (/^\s*(ENDLOOP|ENDDO|ENDWHILE)\b/i.test(text)) { loops -= 1; continue; }
     const field = /^\s*(\w+)-(\w+)\s*=(?!=)/.exec(text);
     if (field && !byName.has(field[1].toLowerCase())) {
-      workArea(field[1].toLowerCase())[field[2].toUpperCase()] = source.slice(st.start + field[0].length, st.end - 1);
+      const area = workArea(field[1].toLowerCase());
+      const key = field[2].toUpperCase();
+      // row-f = row-f && ...: a long text, set in several statements
+      const more = /^\s*(\w+-\w+)\s*=\s*\1\s*&&/i.exec(text);
+      if (more && typeof area[key] === 'string') area[key] += ` && ${source.slice(st.start + more[0].length, st.end - 1)}`;
+      else area[key] = source.slice(st.start + field[0].length, st.end - 1);
       continue;
     }
-    const append = /^\s*APPEND\s+(\w+)\s+TO\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
+    // APPEND VALUE #( a = 1 ) TO t_rows, INSERT ... INTO TABLE t_rows
+    const added = /^\s*(?:APPEND\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+TO|INSERT\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+INTO\s+TABLE)\s+(?:me->)?(\w+)\s*\.$/i.exec(text);
+    if (added) {
+      const attr = byName.get(added[3].toLowerCase());
+      if (attr && attr.type === 'table' && startsWith(attr) && !inLoop(attr)) {
+        const open = text.indexOf('(');
+        const abap = `VALUE #( ${source.slice(st.start + open, st.start + open + (added[1] || added[2]).length)} )`;
+        attr.rows.push(...(valueRows(maskSource(abap), abap, 0, abap.length, attr.fields, attr.name, notes) || []));
+      }
+      continue;
+    }
+    const append = /^\s*(?:APPEND\s+(\w+)\s+TO|INSERT\s+(\w+)\s+INTO\s+TABLE)\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
     if (append) {
+      const insert = !append[1];
+      append.splice(1, 2, append[1] || append[2]);
       const row = workArea(append[1].toLowerCase());
       const target = append[2].toLowerCase();
       const attr = byName.get(target);
       if (attr && !append[3] && attr.type === 'table') {
-        if (!attr.appended) { attr.rows = []; attr.appended = true; }
-        attr.rows.push(workRow(row, attr.fields, attr.name, notes));
+        if ((startsWith(attr) || (!attr.seeded && !insert)) && !inLoop(attr)) attr.rows.push(workRow(row, attr.fields, attr.name, notes));
       } else if (!attr && append[3]) {
         const outer = workArea(target);
         const key = append[3].toUpperCase();
         if (!Array.isArray(outer[key])) outer[key] = [];
-        outer[key].push(row);
+        outer[key].push(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v])));
       }
-      work.set(append[1].toLowerCase(), {});
       continue;
     }
-    const clear = /^\s*CLEAR\s+(\w+)\s*\.$/i.exec(text);
-    if (clear && !byName.has(clear[1].toLowerCase())) { work.set(clear[1].toLowerCase(), {}); continue; }
-    const m = /^\s*(?:me->)?(\w+)\s*=(?!=)/.exec(text);
+    const clear = /^\s*CLEAR\b\s*:?([\w\s,-]+)\.$/i.exec(text);
+    if (clear) {
+      for (const [area, part] of clear[1].split(',').map((c) => c.trim().split('-'))) {
+        if (byName.has(area.toLowerCase())) continue;
+        if (part) delete workArea(area.toLowerCase())[part.toUpperCase()];
+        else work.set(area.toLowerCase(), {});
+      }
+      continue;
+    }
+    const m = /^\s*(?:me->|DATA\(\s*)?(\w+)(?:\s*\))?\s*=(?!=)/i.exec(text);
     if (!m) continue;
     const attr = byName.get(m[1].toLowerCase());
-    if (!attr || attr.seeded) continue;
+    // name = name && ...: a long text, set in several statements
+    const more = /^\s*(?:me->)?(\w+)\s*=\s*(?:me->)?\1\s*&&/i.exec(text);
+    if (more && attr && attr.type === 'string' && attr.seeded === 'text') {
+      const rest = seedValue('string', source.slice(st.start + more[0].length, st.end - 1));
+      if (rest === undefined) notes.push(`${attr.name}: a part of its value is not a literal, the sample value is without it`);
+      else attr.value += rest;
+    }
     const valueAt = st.start + m[0].length;
     const valueEnd = st.end - 1;
+    // a work area filled in one go: ls_row = VALUE #( a = 1 b = `x` )
+    if (!attr) { work.set(m[1].toLowerCase(), operandsOf(mask, source, valueAt, valueEnd)); continue; }
+    if (attr.seeded) continue;
     if (attr.type !== 'table') {
       const v = seedValue(attr.type, source.slice(valueAt, valueEnd));
       if (v === undefined) notes.push(`${attr.name}: its value is not a literal, the sample value stays empty`);
-      else attr.value = v;
+      else { attr.value = v; attr.seeded = 'text'; continue; }
     } else {
       const rows = valueRows(mask, source, valueAt, valueEnd, attr.fields, attr.name, notes);
       if (rows) attr.rows = rows;
     }
-    attr.seeded = true;
+    attr.seeded = method;
   }
-  for (const a of attributes) { delete a.seeded; delete a.appended; }
+  for (const a of attributes) delete a.seeded;
   return notes;
+}
+
+// the operands of a VALUE #( a = 1 b = `x` ) by field, {} for any other ABAP
+function operandsOf(mask, source, from, to) {
+  const out = {};
+  const head = /^\s*VALUE\s+(?:#|\w+)\s*\(/i.exec(mask.slice(from, to));
+  if (!head) return out;
+  const close = closingParen(mask, from + head[0].length - 1, to);
+  const a = from + head[0].length;
+  const marks = [...mask.slice(a, close).matchAll(/\s(\w+)\s*=(?![=>])/g)].filter((m) => !/\([^)]*$/.test(flat(mask.slice(a, a + m.index))));
+  marks.forEach((m, i) => { out[m[1].toUpperCase()] = source.slice(a + m.index + m[0].length, i + 1 < marks.length ? a + marks[i + 1].index : close); });
+  return out;
 }
 
 // a work area of the 7.02 form (field -> operand, or -> the work areas
@@ -745,6 +1019,13 @@ function workRow(area, fields, where, notes) {
     else row[name] = v;
   }
   return row;
+}
+
+// a piece of the mask without the parentheses that are closed in it
+function flat(mask) {
+  let out = mask;
+  for (let was = ''; was !== out;) { was = out; out = out.replace(/\([^()]*\)/g, ''); }
+  return out;
 }
 
 // VALUE #( ( a = 1 b = `x` ) ( ... ) ) -> rows; a field that is itself a
@@ -788,8 +1069,9 @@ function valueRows(mask, source, from, to, fields, where, notes) {
         if (field && field.type === 'table') row[fieldName] = valueRows(mask, source, p, end, field.fields || [], `${where}-${fieldName}`, notes) || [];
         else notes.push(`${where}-${fieldName}: not a table field, its value is left out`);
       } else {
-        // the operand runs up to the next `name =` at this level or the end
-        const next = /\s\w+\s*=(?![=>])/.exec(mask.slice(p, b));
+        // the operand runs up to the next `name =` at this level - not one
+        // in the parentheses of a call - or the end
+        const next = [...mask.slice(p, b).matchAll(/\s\w+\s*=(?![=>])/g)].find((m) => !/\([^)]*$/.test(flat(mask.slice(p, p + m.index))));
         end = next ? p + next.index : b;
         if (field && field.type !== 'table') {
           const v = seedValue(field.type, source.slice(p, end));
@@ -812,34 +1094,105 @@ export function fromClass(source, base) {
   const src = String(source).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const chain = readViewChain(src);
   if (!chain.ok) throw new Error(chain.why);
-  if (chain.root.name !== 'View' || chain.root.ns !== 'mvc') throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
+  const { root } = chain;
+  // whatever prefix the class gave sap.ui.core.mvc - none, when it is the default
+  const viewNs = (root.attrs.find((a) => a.name === (root.ns ? `xmlns:${root.ns}` : 'xmlns')) || {}).text;
+  if (root.name !== 'View' || (root.ns !== 'mvc' && viewNs !== 'sap.ui.core.mvc')) throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
   const pub = readPublicSection(src);
   if (!pub) throw new Error('No class definition with a PUBLIC SECTION in this source.');
-  const nameM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(maskSource(src));
+  const masked = maskSource(src);
   const design = base;
-  design.className = nameM[1].toUpperCase();
+  design.className = appClass(masked)[1].toUpperCase();
   // the description is the abapGit sidecar's, which a .clas.abap does not carry
   design.description = '';
   design.attributes = pub.attributes;
-  // a class without inline declarations that declares its builder is
-  // the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
-  const masked = maskSource(src);
-  design.release = /\bDATA\s+\w+\s+TYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\bDATA\s*\(/i.test(masked) ? '702' : '';
+  // a class without inline declarations (and constructor expressions, and
+  // empty keys) that declares its builder is the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
+  design.release = /\bDATA\b[^.]*\sTYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\b(?:DATA|FINAL)\s*\(|#\s*\(|\bEMPTY\s+KEY\b/i.test(masked) ? '702' : '';
   const seedNotes = readSeeds(src, design.attributes);
   const dropped = [];
   const raws = [];
   const xml = chainToXml(chain.root, raws, dropped);
   const rawById = {};
+  const boundById = {};
   fromXml(xml, design, {
     events: true,
     skipAttrs: [RAW_MARK],
-    onNode: (el, node) => { if (el.attrs[RAW_MARK] !== undefined) rawById[node.id] = raws[Number(el.attrs[RAW_MARK])].attrs; },
+    onNode: (el, node) => {
+      if (el.attrs[RAW_MARK] === undefined) return;
+      const r = raws[Number(el.attrs[RAW_MARK])];
+      if (r.attrs.length) rawById[node.id] = r.attrs;
+      if (r.bound.length) boundById[node.id] = r;
+    },
   });
+  // What ABAP bound stays a value of the design only when the design binds
+  // the same attributes again: client->_bind( name ) of an attribute the
+  // Data tab has, an expression over such attributes. A binding of
+  // anything else - a structure's component, an attribute of a type the
+  // Data tab has not, a path in a binding the editor takes for text - would
+  // go out as a literal path, and the class would no longer send the data:
+  // it is kept as ABAP
+  // A prefixed attribute carries the prefix its author gave the namespace;
+  // the design - and the view that is written - has its own for it (the
+  // catalogue's `core`, whatever the class called it): the name the
+  // attribute has there. A namespace the design writes without a prefix
+  // (sap.m) keeps the author's, declared beside it
+  const uriOf = {};
+  for (const a of chain.root.attrs) if (/^xmlns:/.test(a.name) && a.text !== undefined) uriOf[a.name.slice(6)] = a.text;
+  const designName = (name) => {
+    const colon = name.indexOf(':');
+    const uri = colon < 0 ? undefined : uriOf[name.slice(0, colon)];
+    if (!uri) return name;
+    let prefix = prefixFor(design, uri, name.slice(0, colon));
+    if (!prefix) {
+      prefix = name.slice(0, colon);
+      while (namespaceUri(design, prefix) !== undefined && namespaceUri(design, prefix) !== uri) prefix += '_';
+      design.namespaces[prefix] = uri;
+    }
+    return `${prefix}:${name.slice(colon + 1)}`;
+  };
+  const client = clientInScope(src, chain.start);
+  walk(design.root, (n) => {
+    const r = boundById[n.id];
+    for (const b of r ? r.bound : []) {
+      const name = designName(b.name);
+      const value = n.props[name];
+      const writes = value && ['b', 'x'].includes(value.m) ? boundPaths(valueOperand(value, design)) : '';
+      // a literal: the design's to write, bindings and all - unless the
+      // class has no `client` there to bind with
+      if (b.literal ? client || !writes : value && writes === boundPaths(b.abap)) continue;
+      delete n.props[name];
+      delete b.literal;
+      r.attrs.push(b);
+      rawById[n.id] = r.attrs;
+    }
+    return true;
+  });
+  // a kept attribute under the prefix the written view declares - or it
+  // would name a prefix nothing declares
+  for (const list of Object.values(rawById)) for (const a of list) a.name = designName(a.name);
   const kept = raws.flatMap((r) => r.attrs.map((a) => ({ control: r.control, attr: a.name, abap: a.abap })));
-  const report = { ...importReport(), kept, dropped, seeds: seedNotes, skipped: pub.skipped };
+  // what the view's report counted of the values that are now kept as ABAP
+  const viewReport = importReport();
+  const expressions = [];
+  walk(design.root, (n) => { for (const v of Object.values(n.props)) if (v && v.m === 'x') expressions.push(String(v.v)); return true; });
+  const unresolvedNow = viewReport.unresolved.filter((u) => expressions.some((x) => new RegExp(`^\\{\\s*/${u.path}\\s*\\}$`, 'i').test(x)));
+  const report = {
+    ...viewReport,
+    unresolved: unresolvedNow,
+    expressions: expressions.length - expressions.filter((x) => /^\{\s*\/[A-Za-z0-9_]+\s*\}$/.test(x)).length,
+    kept, dropped, seeds: seedNotes, skipped: pub.skipped,
+    // the comments between the calls of the chain: the chain is written
+    // anew, call by call, and has no place for them
+    comments: src.slice(chain.start, chain.end).split('\n').filter((line, i, lines) => {
+      const from = chain.start + lines.slice(0, i).join('\n').length + (i ? 1 : 0);
+      for (let at = 0; at < line.length; at++) if (masked[from + at] === ' ' && !/\s/.test(line[at])) return true;
+      return false;
+    }).length,
+  };
   design.abap = {
     source: src,
-    chain: { start: chain.start, end: chain.end, indent: chain.indent, variable: chain.variable },
+    chain: { start: chain.start, end: chain.end, indent: chain.indent, variable: chain.variable, ...(chain.head ? { head: chain.head } : {}) },
     declared: pub.declared,
     insertAt: pub.insertAt,
     raw: rawById,
@@ -855,6 +1208,7 @@ let lastClassReport = null;
 //   dropped: [{ control, attr, abap }]   attributes of the View the generator writes on its own - not written back
 //   skipped: [{ name, type }]            public attributes of a type the data panel has not
 //   seeds:   [text]                      sample values that were not literals
+//   comments: n                          lines of the view chain with a comment - not written back
 export function classReport() {
   return lastClassReport;
 }
@@ -863,54 +1217,116 @@ export function classReport() {
 
 // where a new attribute's declaration goes and what it says - the table
 // key as src/abap.js writes it for the release (7.02 has no EMPTY KEY)
-function declarations(attrs, release) {
+// `taken`: the names the class uses already, lower case - a row type takes
+// a free one (ty_s_rows is what the class may well have: a table renamed on
+// the Data tab is declared anew beside the one the class keeps)
+function declarations(attrs, release, taken = new Set()) {
   const tableKey = release === '702' ? 'WITH DEFAULT KEY' : 'WITH EMPTY KEY';
   const L = [];
   for (const t of attrs.filter((a) => a.type === 'table')) {
+    const names = new Map();
+    const nameOf = (path) => {
+      const key = path.join('/');
+      if (!names.has(key)) {
+        const wanted = typeName(t, path);
+        let name = wanted;
+        for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${wanted.slice(0, 30 - `_${i}`.length)}_${i}`;
+        taken.add(name.toLowerCase());
+        names.set(key, name);
+      }
+      return names.get(key);
+    };
     for (const ty of tableTypes(t)) {
       L.push('    TYPES:');
-      L.push(`      BEGIN OF ${ty.name},`);
+      L.push(`      BEGIN OF ${nameOf(ty.path)},`);
       const w = Math.max(...ty.fields.map((f) => f.name.length));
-      for (const f of ty.fields) L.push(`        ${f.name.toLowerCase().padEnd(w)} TYPE ${f.type === 'table' ? `STANDARD TABLE OF ${typeName(t, [...ty.path, f.name])} ${tableKey}` : abapType(f.type)},`);
-      L.push(`      END OF ${ty.name}.`);
+      for (const f of ty.fields) L.push(`        ${f.name.toLowerCase().padEnd(w)} TYPE ${f.type === 'table' ? `STANDARD TABLE OF ${nameOf([...ty.path, f.name])} ${tableKey}` : abapType(f.type)},`);
+      L.push(`      END OF ${nameOf(ty.path)}.`);
     }
-    L.push(`    DATA ${t.name} TYPE STANDARD TABLE OF ${typeName(t)} ${tableKey}.`);
+    L.push(`    DATA ${t.name} TYPE STANDARD TABLE OF ${nameOf([])} ${tableKey}.`);
   }
   for (const a of attrs.filter((a) => a.type !== 'table')) L.push(`    DATA ${a.name} TYPE ${abapType(a.type)}.`);
   return L;
 }
 
+// The CASE statements on client->get_event( ): { at, whens, others, end } as
+// offsets, with the event names of its WHENs - not those of a CASE nested in
+// one of its branches. Read by statement: CASE is a word inside others too
+// (TRANSLATE ... TO UPPER CASE, FIND ... IGNORING CASE)
+function eventCases(source) {
+  const mask = maskSource(source);
+  const out = [];
+  const open = [];
+  for (const st of statementsOf(mask)) {
+    const text = mask.slice(st.start, st.end);
+    const word = /^\s*(CASE|WHEN|ENDCASE)\b(\s+OTHERS\b)?/i.exec(text);
+    if (!word) continue;
+    const at = st.start + text.length - text.trimStart().length;
+    const top = open[open.length - 1];
+    if (/^CASE$/i.test(word[1])) {
+      const ofEvents = /^\s*CASE\s+(me->)?client->get_event\(\s*\)\s*\.$/i.test(text);
+      open.push({ ofEvents, at, whens: [], others: null, end: null, handled: [] });
+    } else if (!top) continue;
+    else if (/^ENDCASE$/i.test(word[1])) {
+      top.end = at;
+      if (top.ofEvents) out.push(top);
+      open.pop();
+    } else {
+      top.whens.push(at);
+      if (word[2] && top.others === null) top.others = at;
+      // every literal of a WHEN statement: WHEN `SAVE` OR `CANCEL` handles both
+      for (const lit of source.slice(st.start, st.end).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) top.handled.push(lit[2]);
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// the events the opened class handles, or raises in its own view: a branch
+// for one of its own would take it from wherever the author handles it (WHEN
+// OTHERS, an IF on client->get_event( ), a constant) - read once per source
+let eventsOf = { source: null, names: new Set() };
+function ownEvents(source) {
+  if (eventsOf.source === source) return eventsOf.names;
+  const names = new Set();
+  const mask = maskSource(source);
+  const cases = eventCases(source);
+  for (const c of cases) c.handled.forEach((name) => names.add(name));
+  // no CASE client->get_event( ): any WHEN may be one of the events' (CASE lv_event)
+  if (!cases.length) {
+    for (const m of mask.matchAll(/\bWHEN\b[^.]*\./gi)) {
+      for (const lit of source.slice(m.index, m.index + m[0].length).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) names.add(lit[2]);
+    }
+  }
+  for (const m of source.matchAll(/check_on_event\(\s*([`'])([A-Za-z0-9_]+)\1\s*\)/gi)) if (mask[m.index] !== ' ') names.add(m[2]);
+  const chain = readViewChain(source);
+  const raised = (node) => {
+    for (const a of node.attrs) { const v = attrValue(a); if (v && v.event) names.add(v.event); }
+    node.children.forEach(raised);
+  };
+  if (chain.ok) raised(chain.root);
+  eventsOf = { source, names };
+  return names;
+}
+
 // the WHEN branch for an event the class does not handle yet, placed in the
 // CASE client->get_event( ) before WHEN OTHERS, else before ENDCASE
 function placeEvents(source, events) {
-  const mask = maskSource(source);
-  const caseM = /\bCASE\s+client->get_event\(\s*\)\s*\./i.exec(mask);
-  if (!caseM) return { source, unplaced: events };
-  // the WHENs and the ENDCASE of this CASE - not those of a CASE nested
-  // in one of its branches
-  const kw = /\b(ENDCASE|CASE|WHEN(\s+OTHERS\b)?)\b/gi;
-  kw.lastIndex = caseM.index + caseM[0].length;
-  let depth = 1;
-  let others = null;
-  let firstWhen = null;
-  let endAt = null;
-  for (let m = kw.exec(mask); m; m = kw.exec(mask)) {
-    const word = m[1].toUpperCase();
-    if (word === 'CASE') depth += 1;
-    else if (word === 'ENDCASE') { depth -= 1; if (!depth) { endAt = m.index; break; } }
-    else if (depth === 1) {
-      if (firstWhen === null) firstWhen = m.index;
-      if (m[2] && others === null) others = m.index;
-    }
-  }
-  if (endAt === null) return { source, unplaced: events };
+  const [found] = eventCases(source);
+  if (!found) return { source, unplaced: events };
+  const { at: caseAt, whens, others, end } = found;
   const lineStart = (i) => source.lastIndexOf('\n', i - 1) + 1;
   const indentAt = (i) => /^[ \t]*/.exec(source.slice(lineStart(i)))[0];
-  const indent = others !== null ? indentAt(others) : firstWhen !== null ? indentAt(firstWhen) : `${indentAt(caseM.index)}  `;
-  // the start of the line of WHEN OTHERS / ENDCASE, so its indentation stays its own
-  const at = lineStart(others !== null ? others : endAt);
+  const indent = others !== null ? indentAt(others) : whens.length ? indentAt(whens[0]) : `${indentAt(caseAt)}  `;
   const lines = events.flatMap((ev) => [`${indent}WHEN ${abapString(ev)}.`, `${indent}  client->message_toast_display( ${abapString(`${ev} - implement me in on_event`)} ).`]);
-  return { source: source.slice(0, at) + lines.join('\n') + '\n' + source.slice(at), unplaced: [] };
+  // the start of the line of WHEN OTHERS / ENDCASE, so its indentation stays
+  // its own - where something stands before it on that line, a line of its own
+  const before = others !== null ? others : end;
+  const at = lineStart(before);
+  const shared = source.slice(at, before).trim() !== '';
+  const text = shared
+    ? `${source.slice(0, before).trimEnd()}\n${lines.join('\n')}\n${indentAt(before)}${source.slice(before)}`
+    : `${source.slice(0, at)}${lines.join('\n')}\n${source.slice(at)}`;
+  return { source: text, unplaced: [] };
 }
 
 // The class of a design: generated when the design was drawn here, the
@@ -922,16 +1338,19 @@ export function classSource(design) {
   const { source: orig, chain, declared, insertAt } = design.abap;
   const notes = [];
   // 1. the chain, in the house layout, over the range the old one occupied -
-  // the raw attributes generated as placeholder literals, then swapped for
-  // their ABAP (the `v =` column depends on the names only)
-  const { design: withRaw, swaps } = rawPlaceholders(design);
-  const lines = viewChain(withRaw, chain.indent);
-  for (let i = 0; i < lines.length; i++) {
-    lines[i] = lines[i].replace(/\bv = `__le_raw_(\d+)__`/g, (m, n) => `${swaps[n].key} = ${swaps[n].abap}`);
-  }
+  // the raw attributes with their ABAP as it stands, which the chain writer
+  // puts behind the attribute's name: on one line, as every call of the
+  // chain - and where that line passes 255, in the lines its author wrote it
+  // in, which the writer re-anchors
+  let lines = viewChain(withRawAttributes(design), chain.indent);
+  const tooLong = new Set(lines.flatMap((line, i) => (line.length > MAX_LINE && lines.nodeIds[i] ? [lines.nodeIds[i]] : [])));
+  if (tooLong.size) lines = viewChain(withRawAttributes(design, tooLong), chain.indent);
   // the head of the chain is the author's: the variable they named, declared
-  // inline (DATA(page) =) or before (page = on 7.02, or any release)
-  const head = /^\s*(DATA\(\s*\w+\s*\)|\w+)\s*=(?!=)/i.exec(maskSource(orig.slice(chain.start, chain.end)));
+  // inline (DATA(page) =) or before (page = on 7.02, or any release) - and
+  // where the class renders the view from a variable a later statement of
+  // the chain declared (page->stringify( )), that one: it is the only
+  // variable the one statement written here declares
+  const head = chain.head ? [null, chain.head] : /^\s*(DATA\(\s*\w+\s*\)|\w+)\s*=(?!=)/i.exec(maskSource(orig.slice(chain.start, chain.end)));
   if (head) lines[0] = lines[0].replace(/^(\s*)(?:DATA\(view\)|view)(?= = )/, `$1${head[1]}`);
   else if (chain.variable && chain.variable !== 'view') lines[0] = lines[0].replace(/^(\s*)DATA\(view\)/, `$1DATA(${chain.variable})`);
   const chainText = lines.join('\n');
@@ -941,7 +1360,7 @@ export function classSource(design) {
   const known = new Set((declared || []).map((n) => n.toLowerCase()));
   const added = design.attributes.filter((a) => !known.has(a.name.toLowerCase()));
   if (added.length && insertAt != null && insertAt <= chain.start) {
-    const decl = declarations(added, releaseOf(design));
+    const decl = declarations(added, releaseOf(design), new Set(maskSource(orig).toLowerCase().match(/[a-z_][a-z0-9_]*/g) || []));
     const before = out.slice(0, insertAt);
     const blankBefore = /\n\n$/.test(before) || before === '';
     const text = (blankBefore ? '' : '\n') + decl.join('\n') + '\n\n';
@@ -950,14 +1369,15 @@ export function classSource(design) {
   } else if (added.length) {
     notes.push(`${added.length} attribute(s) could not be declared - add them to the PUBLIC SECTION by hand: ${added.map((a) => a.name).join(', ')}`);
   }
+  // an attribute the class declares is the class's: what the Data tab
+  // changed of its type or its fields is not written - said, so a field
+  // bound here is not missed in the class
+  const changed = changedDeclarations(design);
+  if (changed.length) notes.push(`${changed.join(', ')}: the class declares ${changed.length === 1 ? 'it' : 'them'} - the type and the fields changed on the Data tab are not written, change the PUBLIC SECTION by hand`);
+  const left = leftBehind(design);
+  if (left.length) notes.push(`${left.join(', ')}: renamed or removed on the Data tab, but the class still declares ${left.length === 1 ? 'it' : 'them'} and its code uses ${left.length === 1 ? 'it' : 'them'} - change the class's code by hand`);
   // 3. events without a WHEN branch
-  const handled = new Set();
-  const mask = maskSource(orig);
-  // every literal of a WHEN statement: WHEN `SAVE` OR `CANCEL` handles both
-  for (const m of mask.matchAll(/\bWHEN\b[^.]*\./gi)) {
-    for (const lit of orig.slice(m.index, m.index + m[0].length).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) handled.add(lit[2]);
-  }
-  for (const m of orig.matchAll(/check_on_event\(\s*([`'])([A-Za-z0-9_]+)\1\s*\)/gi)) handled.add(m[2]);
+  const handled = ownEvents(orig);
   const newEvents = collectEvents(design).filter((e) => !handled.has(e));
   if (newEvents.length) {
     const placed = placeEvents(out, newEvents);
@@ -969,6 +1389,9 @@ export function classSource(design) {
     }
     out = placed.source;
   }
+  // 4. the sample values: the editor writes no line of model_init
+  const canvasOnly = canvasOnlyValues(design);
+  if (canvasOnly.length) notes.push(`the sample values of ${canvasOnly.join(', ')} show on the canvas only - model_init is the class's own, set them there`);
   // a class renamed in the editor: its CLASS statements follow, or the file
   // name and the class inside it would differ - abapGit refuses that. Last,
   // because insertAt is an offset into the source as it came; a rename
@@ -981,46 +1404,176 @@ export function classSource(design) {
   return { source: out, nodeIds, notes };
 }
 
-// `CLASS old DEFINITION` and `CLASS old IMPLEMENTATION` (and a DEFERRED
-// or LOCAL FRIENDS of it) as `CLASS new ...` - only when the name differs,
-// so an unchanged class stays byte for byte the one that came in
-function renameClass(source, className) {
+// The attributes the opened class declares whose type or fields the Data
+// tab has changed since: the export writes no declaration the class has
+function changedDeclarations(design) {
+  const shape = (a) => JSON.stringify([a.type, fieldShape(a.fields)]);
+  const fieldShape = (fields) => (fields || []).map((f) => [String(f.name).toUpperCase(), f.type, f.type === 'table' ? fieldShape(f.fields) : null]);
+  const was = new Map(sourceAttributes(design.abap.source).map((a) => [a.name.toLowerCase(), shape(a)]));
+  // a name the class declares with a type the Data tab has not (a reference,
+  // a constant), added there: as little written as a changed one
+  for (const name of design.abap.declared || []) if (!was.has(name.toLowerCase())) was.set(name.toLowerCase(), null);
+  return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
+}
+
+// The attributes the editor adds to the opened class under a name the class
+// has already: a method, or an attribute of another section - `known` are
+// those the editor read from it, which it does not declare again
+function takenNames(design) {
+  const { source, declared } = design.abap;
   const mask = maskSource(source);
-  const defM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(mask);
+  const def = appClass(mask);
+  const definition = def ? (/^[\s\S]*?\bENDCLASS\b/i.exec(mask.slice(def.index)) || [''])[0] : '';
+  const taken = new Set();
+  // a component between BEGIN OF and END OF is its structure's, not the class's
+  let depth = 0;
+  for (const { start, end } of statementsOf(definition)) {
+    const m = /^\s*(?:CLASS-)?(?:DATA|METHODS|EVENTS|CONSTANTS|TYPES|ALIASES)\b(\s*:)?([\s\S]*)$/i.exec(definition.slice(start, end - 1));
+    for (const part of m ? (m[1] ? m[2].split(',') : [m[2]]) : []) {
+      const [, block, name] = /^\s*(?:(BEGIN|END)\s+OF\s+)?(\w+)/i.exec(part) || [];
+      const opens = block && block.toUpperCase() === 'BEGIN';
+      if (name && !depth && (opens || !block)) taken.add(name.toLowerCase());
+      if (block) depth += opens ? 1 : -1;
+    }
+  }
+  const known = new Set((declared || []).map((n) => n.toLowerCase()));
+  return design.attributes.map((a) => a.name).filter((name) => !known.has(name.toLowerCase()) && taken.has(name.toLowerCase()));
+}
+
+// the attributes the PUBLIC SECTION of `source` declares, read once per source
+let sectionOf = { source: null, attributes: [] };
+function sourceAttributes(source) {
+  if (sectionOf.source !== source) {
+    const pub = readPublicSection(source);
+    sectionOf = { source, attributes: pub ? pub.attributes : [] };
+  }
+  return sectionOf.attributes;
+}
+
+// The attributes whose sample values are not what the opened class seeds:
+// one the editor added and gave a value, one whose value or rows were
+// changed in the Data tab. The export leaves model_init to its author, so
+// the canvas shows a model the class does not build - said, not hidden.
+// What the class seeds is read from its source, once per source
+let seeded = { source: null, model: {} };
+function canvasOnlyValues(design) {
+  const { source } = design.abap;
+  if (seeded.source !== source) {
+    const attributes = clone(sourceAttributes(source));
+    readSeeds(source, attributes);
+    seeded = { source, model: previewModel({ attributes }) };
+  }
+  const now = previewModel(design);
+  return design.attributes.filter((a) => {
+    const key = a.name.toUpperCase();
+    const was = key in seeded.model ? seeded.model[key] : previewModel({ attributes: [{ ...a, value: '', rows: [] }] })[key];
+    return JSON.stringify(now[key]) !== JSON.stringify(was);
+  }).map((a) => a.name);
+}
+
+// Everything that stands between a design and a class that activates: what
+// validate( ) finds in the design, and what only the written class shows -
+// a line ABAP does not take. A control nested very deep leaves its line no
+// room (the chain writer cuts a text, never a call or a binding), and so
+// does an attribute kept as ABAP that is longer than a line
+// `write`: the class of this very design, where the caller has it already
+export function problems(design, write = () => classSource(design)) {
+  const issues = validate(design);
+  let written;
+  try { written = write(); } catch (err) {
+    issues.push({ level: 'error', text: `The class cannot be written: ${err.message}` });
+    return issues;
+  }
+  if (design.abap && design.abap.source && !clientInScope(design.abap.source, design.abap.chain.start)) {
+    const mask = maskCode(written.source).split('\n');
+    const nodes = new Set(mask.flatMap((line, i) => (written.nodeIds[i] && /\bclient->/i.test(line) ? [written.nodeIds[i]] : [])));
+    for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
+  }
+  if (design.abap && design.abap.source) {
+    for (const name of takenNames(design)) issues.push({ level: 'error', text: `Attribute ${name}: the class has a component of that name already - rename it` });
+    for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
+    for (const name of leftBehind(design)) issues.push({ level: 'warning', text: `${name}: renamed or removed on the Data tab, but the class still declares it and its code uses it - change the class's code by hand` });
+  }
+  for (const { line, length } of longLines(written.source)) {
+    const node = written.nodeIds[line - 1] || undefined;
+    issues.push({ level: 'error', text: `Line ${line} of the class has ${length} characters, ABAP takes ${MAX_LINE}${node ? ' - its control sits too deep in the view, or holds ABAP longer than a line' : ''}`, node });
+  }
+  const length = chainLength(written);
+  if (length > MAX_STATEMENT) {
+    issues.push({ level: releaseOf(design) === '702' ? 'error' : 'warning', text: `The view is one ABAP statement of ${length} characters, a system up to ABAP 7.40 takes ${MAX_STATEMENT} - take controls out or shorten their texts to activate the class there` });
+  }
+  return issues;
+}
+
+// The attributes of the opened class the Data tab has no longer - renamed
+// there, or removed - that the class's own code uses (model_init seeds them,
+// on_event reads them): the export renames nothing in that code, and what it
+// does with the old name no longer reaches the view
+function leftBehind(design) {
+  const { source, chain } = design.abap;
+  const now = new Set(design.attributes.map((a) => a.name.toLowerCase()));
+  const gone = sourceAttributes(source).filter((a) => !now.has(a.name.toLowerCase()));
+  if (!gone.length) return [];
+  const mask = maskCode(source);
+  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const from = impl ? impl.index : 0;
+  const code = `${mask.slice(from, Math.max(from, chain.start))} ${mask.slice(Math.max(from, chain.end))}`;
+  return gone.map((a) => a.name).filter((n) => new RegExp(`(?<![\\w-])${n}(?!\\w)`, 'i').test(code));
+}
+
+// What a system up to 7.40 takes in one statement ("greater than the allowed
+// maximum length of 28 kilobytes"), blanks between the words counted once -
+// abaplint's parser_error holds the same number. The chain is one statement,
+// of a class opened with its view in several too
+const MAX_STATEMENT = 28000;
+function chainLength({ source, nodeIds }) {
+  const chain = source.split('\n').slice(nodeIds.findIndex(Boolean), nodeIds.findLastIndex(Boolean) + 1).join('\n');
+  return chain.length > MAX_STATEMENT ? oneLine(chain).length : 0;
+}
+
+// The class under its new name - only when the name differs, and in the
+// case the author wrote it: `CLASS old DEFINITION` and `CLASS old
+// IMPLEMENTATION`, and every other place the class names itself
+// (NEW old( ), old=>c_name, TYPE REF TO old, CAST old( ... ) - in the
+// expression of a string template too). Comments and literals stay as they
+// are: a name in a text is not the editor's to change
+function renameClass(source, className) {
+  const mask = maskCode(source);
+  const defM = appClass(mask);
   if (!defM) return source;
   const from = defM[1].toLowerCase();
   const to = className.toLowerCase();
   if (from === to) return source;
-  const re = /\bCLASS(\s+)(\S+)(?=\s+(?:DEFINITION|IMPLEMENTATION)\b)/gi;
+  // the whole name, and not a component or a member of that name (x-old,
+  // x->old), nor a message class in MESSAGE e001(old)
+  const re = new RegExp(`(?<![\\w/>~(-])${from.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?![\\w/])`, 'gi');
   let out = '';
   let last = 0;
   for (const m of mask.matchAll(re)) {
-    if (m[2].toLowerCase() !== from) continue;
-    const at = m.index + 5 + m[1].length;
-    const name = source.slice(at, at + m[2].length);
-    out += source.slice(last, at) + (name === name.toUpperCase() ? to.toUpperCase() : to);
-    last = at + m[2].length;
+    const name = source.slice(m.index, m.index + m[0].length);
+    out += source.slice(last, m.index) + (name === name.toUpperCase() ? to.toUpperCase() : to);
+    last = m.index + m[0].length;
   }
   return out + source.slice(last);
 }
 
-// The design with each kept raw attribute as an expression the generator
-// writes as a literal `__le_raw_N__` - on the node it was read with, when
-// that node is still there and the editor does not set the attribute itself
-function rawPlaceholders(design) {
+// The design with each kept raw attribute as a value of its own kind (`raw`,
+// which the generator hands the chain writer as ABAP) - on the node it was
+// read with, when that node is still there and the editor does not set the
+// attribute itself. A copy: the design never holds such a value. `inLines`:
+// the nodes whose raw attributes are written in their author's lines
+function withRawAttributes(design, inLines = new Set()) {
   const raw = (design.abap && design.abap.raw) || {};
-  const swaps = [];
-  if (!Object.keys(raw).length) return { design, swaps };
+  if (!Object.keys(raw).length) return design;
   const copy = clone(design);
   walk(copy.root, (n) => {
     for (const a of raw[n.id] || []) {
       if (isSetValue(n.props[a.name]) || (n.events && n.events[a.name])) continue;
-      n.props[a.name] = { m: 'x', v: `__le_raw_${swaps.length}__` };
-      swaps.push(a);
+      n.props[a.name] = { m: 'raw', v: (inLines.has(n.id) && a.lines) || a.abap, key: a.key };
     }
     return true;
   });
-  return { design: copy, swaps };
+  return copy;
 }
 
 export function generateClassSource(design) {
@@ -1055,13 +1608,20 @@ export function sourceUrl(raw, origin) {
 }
 
 // ?class=zcl_my_app&repo=owner/repo[&ref=main][&path=src] -> the raw URL
+// `.` and `..` walk up in a URL: no owner, branch or folder is called so
+const isDots = (s) => /^\.\.?$/.test(s);
 export function repoClassUrl(className, repo, ref = 'main', path = 'src') {
   const m = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(String(repo || '').trim());
-  if (!m) throw new Error(`${repo} is not owner/repo`);
+  if (!m || m.slice(1).some(isDots)) throw new Error(`${repo} is not owner/repo`);
   if (!/^[A-Za-z0-9_/]+$/.test(className || '')) throw new Error(`${className} is not a class name`);
   const dir = String(path || '').replace(/^\/+|\/+$/g, '');
   // a branch like feature/x keeps its slashes; a namespaced class's file
   // name has # (fileName( ) writes / as #), which a URL takes as fragment
-  const refPath = String(ref).split('/').map(encodeURIComponent).join('/');
-  return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${refPath}/${dir ? `${dir}/` : ''}${encodeURIComponent(fileName(className, 'clas.abap'))}`;
+  const segments = (what, text) => {
+    const parts = String(text).split('/');
+    if (!parts.every((s) => s && !isDots(s))) throw new Error(`${text} is not a ${what}`);
+    return parts.map(encodeURIComponent).join('/');
+  };
+  const refPath = segments('branch', ref);
+  return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${refPath}/${dir ? `${segments('folder', dir)}/` : ''}${encodeURIComponent(fileName(className, 'clas.abap'))}`;
 }

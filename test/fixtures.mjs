@@ -169,8 +169,72 @@ export function importedDesigns(fromClass, generateClass) {
   input.props.value = { m: 'b', v: 'note' };
   input.events.submit = 'ADD';
   insertNode(d, input, page.id);
-  return [['imported-form', d]];
+  return [['imported-form', d], ['imported-split', fromClass(SPLIT_CLASS, createDesign())]];
 }
+
+// A class as someone wrote it by hand: the view built in several
+// statements, rendered from the variable a later one declared, with an
+// event whose arguments run over more lines than one line of ABAP holds -
+// kept as ABAP by the import, written back by the export
+const SPLIT_ARGS = Array.from({ length: 8 }, (_, i) => `                                                      ( \`argument ${i + 1} of the event, long enough to fill its line\` )`).join('\n');
+export const SPLIT_CLASS = `CLASS zcl_le_imported_split DEFINITION PUBLIC.
+
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+
+    DATA name TYPE string.
+
+  PROTECTED SECTION.
+    DATA client TYPE REF TO z2ui5_if_client.
+    METHODS view_display.
+    METHODS on_event.
+
+  PRIVATE SECTION.
+ENDCLASS.
+
+
+CLASS zcl_le_imported_split IMPLEMENTATION.
+
+  METHOD z2ui5_if_app~main.
+
+    me->client = client.
+    IF client->check_on_navigated( ).
+      view_display( ).
+    ELSEIF client->check_on_event( ).
+      on_event( ).
+    ENDIF.
+
+  ENDMETHOD.
+
+  METHOD view_display.
+
+    DATA(view) = z2ui5_cl_ui5_view_builder=>factory(
+        )->ele( n = \`View\` ns = \`mvc\`
+            )->a( n = \`xmlns\`     v = \`sap.m\`
+            )->a( n = \`xmlns:mvc\` v = \`sap.ui.core.mvc\` ).
+    DATA(page) = view->ele( \`Page\` ).
+    page->tag( \`Input\` )->a( n = \`value\` v = client->_bind( name ) ).
+    page->tag( \`Button\`
+        )->a( n = \`text\`  v = \`Go\`
+        )->a( n = \`press\` v = client->_event( val   = \`GO\`
+                                              t_arg = VALUE #(
+${SPLIT_ARGS} ) ) ).
+
+    client->view_display( page->stringify( ) ).
+
+  ENDMETHOD.
+
+  METHOD on_event.
+
+    CASE client->get_event( ).
+      WHEN \`GO\`.
+        client->message_toast_display( name ).
+    ENDCASE.
+
+  ENDMETHOD.
+
+ENDCLASS.
+`;
 
 // texts the two releases write differently: line breaks, tabs and texts
 // longer than a line - a string template on 7.40, literal pieces around
@@ -234,8 +298,26 @@ export function edges() {
   const list = createNode('List');
   insertNode(d, list, page.id);
   bindListToTable(d, list.id, 'items', 't_items');
+  // a text that is one line break and nothing else: on 7.02 one constant
+  // of cl_abap_char_utilities, which alone is no string
+  insertNode(d, createNode('Text', { props: { text: '\n' } }), page.id);
+  // a text so deep in the view that a piece of the usual width passes the
+  // 255 characters of a line
+  let box = createNode('VBox');
+  insertNode(d, box, page.id);
+  for (let i = 1; i < DEEP; i++) {
+    const inner = createNode('VBox');
+    insertNode(d, inner, box.id);
+    box = inner;
+  }
+  insertNode(d, createNode('Text', { props: { text: DEEP_TEXT } }), box.id);
   return d;
 }
+
+// how deep the edges' text sits, and the text: 130 characters no blank
+// breaks
+export const DEEP = 30;
+export const DEEP_TEXT = 'DeepTextWithoutABlank'.repeat(7).slice(0, 130);
 
 export function allDesigns() {
   return [...STARTERS.map((s) => [s.id, s.make()]), ['kitchen-sink-1', kitchenSink(1)], ['kitchen-sink-2', kitchenSink(2)], ['texts', texts()], ['edges', edges()]];

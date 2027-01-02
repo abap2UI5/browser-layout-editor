@@ -12,7 +12,7 @@ The editor follows the familiar pattern of the SAP Web IDE layout editor:
 controls and outline on the left, the canvas in the middle, properties on
 the right. It wears the look of the other abap2UI5 tools - the Playground,
 the AI App Builder and the AI Agent - and the tool's name in its bar leads to
-each of them. It adds
+each of them, and to the other abap2UI5 sites. It adds
 one thing of its own: the class is never hidden. Canvas and code sit side by
 side, and selecting a control marks the lines that build it. Clicking a line
 selects the control.
@@ -72,7 +72,6 @@ From there it is your code:
 
                 )->tag( `Input`
                     )->a( n = `value` v = client->_bind( name )
-
                 )->tag( `Button`
                     )->a( n = `text`  v = `Save`
                     )->a( n = `press` v = client->_event( `SAVE` ) ).
@@ -96,20 +95,23 @@ Also in the editor:
   1.71, and *Problems* says so.
 - **Open ABAP class** reads an existing abap2UI5 app class: paste it, open
   a `.clas.abap` file, or link it with `?src=<raw URL>` (the playground's
-  parameter; raw.githubusercontent.com, a github.com file page, or a gist)
+  parameter; raw.githubusercontent.com, a github.com file page, or the raw
+  URL of a gist)
   or `?class=<name>&repo=<owner/repo>[&ref=<branch>][&path=<folder>]`.
   The playground's **Open in Layout Editor** hands its app class over as
   `#playground=<its share fragment>`, the format *Export* → *Open in*
   writes, read the other way; the first file is the class.
   The `z2ui5_cl_ui5_view_builder` chain becomes the design, the public
   attributes the data, `client->_event( )` the event names. Export writes
-  the chain back into that class and leaves every other line as it was;
+  the chain back into that class and leaves every other line as it was
+  (comments inside the chain are not kept, the import counts them);
   new attributes go to the end of the public section, new events get a
   `WHEN` branch in `on_event`. The *Changes* tab next to the class shows,
   line by line, what the export changes in the class as it was opened. A
   view attribute the editor cannot edit
-  (`client->check_app_prev_stack( )`, a `COND #( )`, an `id`) is kept as
-  ABAP on its control and written back unchanged; the dialog after the
+  (`client->check_app_prev_stack( )`, a `COND #( )`, an `id`, a binding
+  of a structure's component such as `client->_bind( ms_head-name )`) is
+  kept as ABAP on its control and written back unchanged; the dialog after the
   import lists it, and lists what could not be imported at all (a public
   attribute of a type the *Data* tab has not, attributes of the View
   element). A class that builds no view, or more than one, is refused
@@ -129,10 +131,11 @@ Also in the editor:
   refuses to keep it, the editor says so; when another tab of the editor
   saves over it, too, with a button to load that one). *Save as draft*
   (Ctrl+S) keeps it there under its class name, next to others; *Drafts…*
-  lists those, and what New, Open or Import replaced. **Copy share
+  lists those, and what New, Open or Import replaced or this tab saved over
+  from another one. **Copy share
   link** puts the whole design into a URL - open it anywhere, the editor
   loads it (a link of more than 8 kB says so: some chats and mail cut it).
-- **Undo/redo** with Ctrl+Z and Ctrl+Shift+Z - each step brings back the
+- **Undo/redo** with Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) - each step brings back the
   control that was selected. **Delete** or **Backspace** removes the
   selection, **Ctrl+D** duplicates it, **Ctrl+↑ / Ctrl+↓** move it among
   its siblings, **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste it (also
@@ -144,7 +147,8 @@ Also in the editor:
   by arrow key too. **?** opens the help: what the editor does, and every
   shortcut (also *File*, *Help*).
 - **Several controls at once**: Ctrl+click (or Shift+click) on the canvas,
-  in the outline or in the code adds a control to the selection. Delete,
+  in the outline or in the code adds a control to the selection, and so do
+  **Shift+↑ / Shift+↓** in the outline. Delete,
   duplicate, move, copy and cut act on all of them; *Wrap in…* puts
   controls side by side into a new VBox, HBox, FlexBox or Panel. Selected
   rows of the outline drag together.
@@ -280,6 +284,9 @@ and `@abap2ui5/node-runtime` (with its transpiler and the release named
 above) once a week, each behind the checks (`bump-linter.yaml`,
 `bump-runtime.yaml`), everything else once a month through Dependabot.
 
+A push to `main` is published to GitHub Pages once its tests are green
+(`pages.yaml`, after `test.yaml`); red tests publish nothing.
+
 The preview loads UI5 from the OpenUI5 CDN. Without access to it, serve
 local OpenUI5 trees and open the editor with `?ui5=local`.
 `npm run ui5:trees` assembles them from the `@openui5/*` npm packages into
@@ -310,7 +317,8 @@ A `?ui5=` in a link holds for that visit only - the UI5 chosen in the
 
 A UI5 runs its scripts with the editor's rights, so a link may only
 name a UI5 on the editor's own server, on `localhost` / `127.0.0.1`, or
-on SAP's UI5 CDNs (`sdk.openui5.org`, `ui5.sap.com`). A link that names
+on SAP's UI5 CDNs (`sdk.openui5.org`, `ui5.sap.com`,
+`openui5.hana.ondemand.com`, `sapui5.hana.ondemand.com`). A link that names
 any other host is not followed; the editor says so, and the URL works
 once you type it into the UI5 field yourself.
 
@@ -333,22 +341,26 @@ UI5_URL=http://127.0.0.1:8081/1.144.0/ UI5_URL_171=http://127.0.0.1:8081/1.71.80
 ```
 
 `npm run ui5:metadata` regenerates `test/ui5-1.71.json` from a real UI5
-runtime. Run it when the palette gains a control.
+runtime - the CDN's 1.71.80, or `UI5_RESOURCES=.ui5/1.71.80` in front of it
+for the local tree. Run it when the palette gains a control.
 
 | Path | What it is |
 |---|---|
 | `src/catalog.js` | The controls: properties, events, aggregations, descriptions |
-| `src/patterns.js` | The building blocks |
+| `src/patterns.js`, `src/starters.js` | The building blocks, and the templates of *New* |
 | `src/model.js` | The design document and every edit on it |
 | `src/abap.js` | Design → the ABAP class and its abapGit files |
+| `src/clas.js` | An ABAP class → design, and the design written back into that class |
 | `src/vendor/linter/` | The abap2UI5 linter's chain writer, which lays out the view chain - a copy made by `tools/vendor-linter.mjs`, never edited here |
 | `src/xml.js` | Design → XML view (preview, export), and XML view → design (import) |
 | `src/diff.js` | The line diff of the *Changes* tab |
+| `src/handoff.js`, `src/zip.js` | The links to the Playground and VS Code, and the abapGit ZIP |
+| `src/family.js` | What the four abap2UI5 tools share - the playground's file, never edited here |
 | `src/app.js` | The editor UI: wires the panels and renders them on every change |
 | `src/ui/store.js` | The state, commit( ) with undo and the browser store, selection |
-| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu - and that Try allows none), context (the context menu), inline (a text edited on the canvas), device (the device width and the zoom of the canvas), preview-url (the address of the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme (also which UI5 has which theme), phone, first-steps, ui5field, release, tools |
+| `src/ui/*.js` | One module per panel: insert, layers, inspector, data, code, preview, palette, files, keys (and the help), edit (drop and clipboard), actions (the edits on the selection, for keys, palette, canvas toolbar and context menu - and that Try allows none), context (the context menu), inline (a text edited on the canvas), device (the device width and the zoom of the canvas), preview-url (the address of the canvas); and what the editor shares with the other abap2UI5 tools: appearance, canvas-theme (also which UI5 has which theme), phone, first-steps, ui5field, release, tools; dom is the helpers they all use |
 | `src/preview/init.js` | The preview frame (a UI5 module) |
-| `tools/` | Dev server, metadata dump, class generation, runtime verification |
+| `tools/` | Dev server, UI5 trees, metadata dump, class generation, runtime verification, the chain writer's copy |
 | `test/` | Unit tests, fixtures, the builder model, browser tests |
 
 ## Standards, and what is not used

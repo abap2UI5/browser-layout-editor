@@ -63,6 +63,36 @@ test('clicking a line of the class selects its control', async ({ designer: page
   await expect(page.locator('#crumbs .cur')).toHaveText('SimpleForm');
 });
 
+test('an edit writes only its own lines of the class anew, and the pane shows the class', async ({ designer: page }) => {
+  const pane = () => page.evaluate(() => [...document.querySelectorAll('#code .ln')].map((l) => (l.textContent === ' ' ? '' : l.textContent)).join('\n'));
+  const source = () => page.evaluate(() => window.designer.generateClassSource(window.designer.state.design).replace(/\n$/, ''));
+  const edit = (fn) => page.evaluate(async (body) => {
+    window.designer.commit((d) => { new Function('d', body)(d); }); // eslint-disable-line no-new-func
+    await new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); });
+  }, fn);
+  const kept = () => page.evaluate(() => [...document.querySelectorAll('#code .ln')].filter((l) => l.kept).length);
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#code .ln')) l.kept = true; });
+  const lines = await page.locator('#code .ln').count();
+  await edit('d.root.aggs.content[0].props.title.v = "Another title"');
+  await expect(page.locator('#code')).toContainText('v = `Another title`');
+  expect(await kept()).toBe(lines - 1);
+  expect(await pane()).toBe(await source());
+  // a line more, the other tab and back: the whole pane
+  await edit('d.root.aggs.content[0].props.showNavButton = { m: "s", v: "true" }');
+  expect(await pane()).toBe(await source());
+  await page.click('[data-code="xml"]');
+  await page.click('[data-code="abap"]');
+  expect(await pane()).toBe(await source());
+});
+
+test('Shift+click on a line of the class adds its control to the selection', async ({ designer: page }) => {
+  const ids = await page.evaluate(() => [...new Set([...document.querySelectorAll('#code [data-node]')].map((el) => el.dataset.node))]);
+  await page.locator(`#code [data-node="${ids[2]}"]`).first().click();
+  await page.locator(`#code [data-node="${ids[4]}"]`).first().click({ modifiers: ['Shift'] });
+  expect(await page.evaluate(() => [...window.designer.state.also, window.designer.state.selected])).toEqual([ids[2], ids[4]]);
+  expect(await page.evaluate(() => String(getSelection()))).toBe('');
+});
+
 test('the toolbar on the selected control deletes it', async ({ designer: page }) => {
   const before = (await nodeIds(page, 'Switch')).length;
   await preview(page).locator('[id*="--n"][role="switch"]').first().click();
@@ -106,6 +136,17 @@ test('a building block goes where it belongs', async ({ designer: page }) => {
   await page.locator('.ins-item[data-pattern="actions"]').click();
   const footer = await page.evaluate(() => (window.designer.state.design.root.aggs.content[0].aggs.footer || []).map((n) => n.type));
   expect(footer).toEqual(['OverflowToolbar']);
+});
+
+test('a second labeled field goes after the first, not between its label and its input', async ({ designer: page }) => {
+  await page.evaluate(() => {
+    const d = window.designer.state.design;
+    window.designer.select(d.root.aggs.content[0].aggs.content.find((n) => n.type === 'form:SimpleForm').id);
+  });
+  const fields = () => page.evaluate(() => window.designer.state.design.root.aggs.content[0].aggs.content.find((n) => n.type === 'form:SimpleForm').aggs.content.map((n) => n.type));
+  const before = await fields();
+  for (let i = 0; i < 3; i++) await page.locator('.ins-item[data-pattern="field"]').click();
+  expect((await fields()).slice(before.length)).toEqual(['Label', 'Input', 'Label', 'Input', 'Label', 'Input']);
 });
 
 test('the command palette inserts a control', async ({ designer: page }) => {
@@ -236,13 +277,25 @@ test('a link the clipboard refuses is shown selected, not the code', async ({ de
   expect(await page.evaluate(() => String(getSelection()))).not.toContain('CLASS');
 });
 
+test('the class the clipboard refuses is selected as the export writes it, no blank at the end of an empty line', async ({ designer: page }) => {
+  await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); });
+  await page.locator('#btnExport').click();
+  await page.locator('#btnCopy').click();
+  await expect(page.locator('#toast')).toContainText('Ctrl+C');
+  const [picked, source] = await page.evaluate(() => [String(getSelection()), window.designer.generateClassSource(window.designer.state.design)]);
+  expect(picked.replace(/\n$/, '')).toBe(source.replace(/\n$/, ''));
+});
+
 test('a shared link carries the design, Recent brings the replaced one back', async ({ designer: page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_SHARED'; }));
   await page.locator('#btnExport').click();
   await page.locator('#btnShare').click();
-  const url = await page.evaluate(() => navigator.clipboard.readText());
-  expect(url).toContain('#d=');
+  // the link is packed and copied after the click returns: read the
+  // clipboard until the link is in it
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(copied).toContain('#d=');
+  const url = await copied();
   await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_BEFORE'; }));
   // a second tab opens the link: it finds ZCL_BEFORE in the browser store,
   // the link replaces it, Recent brings it back
@@ -295,6 +348,16 @@ test('a tree gets its nodes from a table with a table field, in one click', asyn
   expect(await abapOf(page)).toContain('( text = `Third child` )');
   await page.getByRole('tab', { name: 'Problems' }).click();
   await expect(page.locator('#issuesPanel')).not.toContainText('✕');
+});
+
+test('a MultiInput gets a token per row of a table, in one click', async ({ designer: page }) => {
+  await page.locator('.ins-item[data-type="MultiInput"]').click();
+  await expect(selectedType(page)).toHaveText('MultiInput');
+  await page.locator('#toast .toast-action', { hasText: 'Create table attribute' }).click();
+  // a token per row, with the row's text - not the starting token three times
+  await expect(preview(page).locator('.sapMToken')).toHaveCount(3);
+  await expect(preview(page).locator('.sapMToken').nth(1)).toContainText('B');
+  expect(await abapOf(page)).not.toContain('Token A');
 });
 
 test('a list inside a bound list repeats a table field of the row', async ({ designer: page }) => {
@@ -463,6 +526,21 @@ test('a saved design opens again - its JSON is not read as an ABAP class', async
   await expect(page.locator('#code')).toContainText('CLASS zcl_reopened DEFINITION PUBLIC.');
 });
 
+test('a class in the code page of the PC keeps its umlauts', async ({ designer: page }) => {
+  const source = await page.evaluate(() => window.designer.generateClassSource(window.designer.state.design));
+  const text = source.replace('  METHOD ', '  " Größe für Müller\n  METHOD ');
+  for (const buffer of [Buffer.from(text, 'latin1'), Buffer.from(text), Buffer.from(`\ufeff${text}`, 'utf16le')]) {
+    await page.locator('#fileInput').evaluate((el) => { el.value = ''; });
+    await page.locator('#btnFile').click();
+    await page.locator('#btnOpen').click();
+    await page.locator('#fileInput').setInputFiles({ name: 'zcl_my_form.clas.abap', mimeType: 'text/plain', buffer });
+    await expect(page.locator('#dlgTitle')).toContainText('Opened');
+    await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+    expect(await page.evaluate(() => window.designer.generateClassSource(window.designer.state.design))).toContain('" Größe für Müller\n');
+    await page.evaluate(() => window.designer.undo());
+  }
+});
+
 test('a view that does not parse leaves the import dialog open with its text', async ({ designer: page }) => {
   await page.locator('#btnFile').click();
   await page.locator('#btnImport').click();
@@ -572,4 +650,153 @@ test('Ctrl+S keeps the design as a draft in this browser, never a download', asy
   await page.locator('#toast .toast-action', { hasText: 'Drafts' }).click();
   await expect(page.locator('#dlg')).toContainText('Drafts - kept in this browser');
   expect(downloaded).toBe(false);
+});
+
+test('a design in the browser store with a node that cannot be rendered does not keep the editor from starting', async ({ page, ui5 }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    if (window.top !== window || sessionStorage.getItem('seeded')) return;
+    sessionStorage.setItem('seeded', '1');
+    localStorage.clear();
+    localStorage.setItem('abap2ui5-designer:first-steps', 'closed');
+    // a node without a type, and a property that is no value
+    localStorage.setItem('abap2ui5-designer:design', JSON.stringify({ version: 1, className: 'ZCL_BROKEN', root: { aggs: { content: [{ type: 'Page', props: { title: 7 }, aggs: { content: [{ props: {} }] } }] } } }));
+  });
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  // the form the editor starts with when the store holds nothing it can use
+  await expect(page.locator('#className')).toHaveValue('ZCL_MY_FORM');
+  await expect(page.locator('#code')).toContainText('CLASS zcl_my_form DEFINITION PUBLIC.');
+  // and the editor is wired: a menu opens
+  await page.locator('#btnFile').click();
+  await expect(page.locator('#fileMenu')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a sample row that leaves an enumeration empty is a problem, named before the export', async ({ designer: page }) => {
+  await page.locator('#btnFile').click();
+  await page.locator('#btnNew').click();
+  await page.locator('#dlg .starter', { hasText: 'Master-detail' }).click();
+  await waitRendered(page);
+  await expect(page.locator('#issueCount')).toBeHidden();
+  // "+ Row" in the Data tab: a row that sets nothing, so the state the list
+  // item's infoState is bound to is empty - no sap.ui.core.ValueState
+  await page.locator('[data-panel="data"]').click();
+  await page.locator('#dataPanel').getByRole('button', { name: '+ Row', exact: true }).first().click();
+  await expect(page.locator('#issueCount')).toHaveText('1');
+  await page.locator('[data-panel="issues"]').click();
+  await expect(page.locator('#issuesPanel .issue.error')).toContainText('leaves STATE empty - UI5 fails the view on an empty infoState');
+  // the line leads to the control
+  await page.locator('#issuesPanel .issue.error').click();
+  await expect(selectedType(page)).toHaveText('StandardListItem');
+});
+
+test('a design that replaces another gets a canvas of its own: nothing the old one started runs on', async ({ designer: page }) => {
+  // what a design's own markup could leave behind in the canvas's window
+  const mark = () => preview(page).locator('body').evaluate(() => { window.leftBehind = true; });
+  const left = () => preview(page).locator('body').evaluate(() => window.leftBehind === true);
+  await mark();
+  // an edit keeps the canvas: it is the same design
+  await page.evaluate(() => window.designer.commit((d) => { d.root.aggs.content[0].props.title = { m: 's', v: 'Edited' }; }));
+  await expect(preview(page).getByText('Edited')).toBeVisible();
+  expect(await left()).toBe(true);
+  // and so do Undo and Redo of an edit
+  await page.evaluate(() => window.designer.undo());
+  await expect(preview(page).getByText('Edited')).toBeHidden();
+  await page.evaluate(() => window.designer.redo());
+  await expect(preview(page).getByText('Edited')).toBeVisible();
+  expect(await left()).toBe(true);
+  // another design: the canvas is loaded anew
+  await page.locator('#btnFile').click();
+  await page.locator('#btnNew').click();
+  await page.locator('#dlg .starter', { hasText: 'Table with search' }).click();
+  await expect(preview(page).getByText('Notebook')).toBeVisible({ timeout: 60_000 });
+  expect(await left()).toBe(false);
+  // and Undo, which brings the first design back, does not bring it into
+  // the canvas the second one ran in
+  await mark();
+  await page.evaluate(() => window.designer.undo());
+  await expect(preview(page).getByText('Edited')).toBeVisible({ timeout: 60_000 });
+  expect(await left()).toBe(false);
+});
+
+test('a class that binds what the Data tab cannot hold keeps those bindings, and a copy of a control takes its ABAP along', async ({ designer: page }) => {
+  const source = `CLASS zcl_keep DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+    DATA title TYPE string.
+    DATA name2 LIKE title.
+    DATA: BEGIN OF ms_head,
+            name TYPE string,
+          END OF ms_head.
+  PROTECTED SECTION.
+  PRIVATE SECTION.
+ENDCLASS.
+
+CLASS zcl_keep IMPLEMENTATION.
+  METHOD z2ui5_if_app~main.
+    DATA(view) = z2ui5_cl_ui5_view_builder=>factory(
+        )->ele( n = \`View\` ns = \`mvc\`
+            )->a( n = \`xmlns\` v = \`sap.m\`
+            )->a( n = \`xmlns:mvc\` v = \`sap.ui.core.mvc\`
+            )->ele( \`Page\`
+                )->a( n = \`title\` v = client->_bind( title )
+                )->tag( \`Input\`
+                    )->a( n = \`value\` v = client->_bind( ms_head-name )
+                )->tag( \`Input\`
+                    )->a( n = \`value\` v = client->_bind( name2 ) ).
+    client->view_display( view->stringify( ) ).
+  ENDMETHOD.
+ENDCLASS.
+`;
+  await page.locator('#btnFile').click();
+  await page.locator('#btnOpenClass').click();
+  await page.locator('#dlg textarea').fill(source);
+  await page.locator('#dlg').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#dlg')).toContainText('Opened ZCL_KEEP');
+  // the bindings of a structure's component and of an attribute the Data
+  // tab has no type for stay the ABAP they are ...
+  await expect(page.locator('#dlg')).toContainText('Kept as ABAP - 2 attribute(s)');
+  await expect(page.locator('#dlg')).toContainText('ms_head (a structure)');
+  await expect(page.locator('#dlg')).toContainText('name2 (LIKE title)');
+  // ... and nothing offers to declare what the class declares
+  await expect(page.locator('#dlg').getByRole('button', { name: /Create \d+ attribute/ })).toHaveCount(0);
+  await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+  const written = () => page.evaluate(() => window.designer.generateClassSource(window.designer.state.design));
+  const abap = await written();
+  for (const call of ['client->_bind( title )', 'client->_bind( ms_head-name )', 'client->_bind( name2 )']) expect(abap).toContain(call);
+  expect(abap).not.toMatch(/v = `\{\//);
+  // copy and paste of the first input: its binding goes with it
+  await page.evaluate(() => {
+    const input = window.designer.state.design.root.aggs.content[0].aggs.content[0];
+    window.designer.select(input.id);
+    window.designer.copySelection();
+  });
+  await page.evaluate(() => window.designer.pasteSelection());
+  await expect.poll(async () => (await written()).split('client->_bind( ms_head-name )').length - 1).toBe(2);
+  // pasted into another class, the control comes without it: ms_head is the first class's
+  await page.locator('#btnFile').click();
+  await page.locator('#btnOpenClass').click();
+  await page.locator('#dlg textarea').fill(source.replace(/zcl_keep/g, 'zcl_other').replace(/ms_head/g, 'ms_mine'));
+  await page.locator('#dlg').getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page.locator('#dlg')).toContainText('Opened ZCL_OTHER');
+  await page.locator('#dlg').getByRole('button', { name: 'OK' }).click();
+  const inputs = () => page.evaluate(() => window.designer.state.design.root.aggs.content[0].aggs.content.length);
+  expect(await inputs()).toBe(2);
+  await page.evaluate(() => { window.designer.select(window.designer.state.design.root.aggs.content[0].id); });
+  await page.evaluate(() => window.designer.pasteSelection());
+  await expect.poll(inputs).toBe(3);
+  expect(await written()).not.toContain('ms_head');
+});
+
+test('a field deleted on the Data tab takes its values with it', async ({ designer: page }) => {
+  await page.evaluate(() => window.designer.commit((d) => {
+    d.attributes.push({ name: 't_gone', type: 'table', fields: [{ name: 'A', type: 'string' }, { name: 'B', type: 'string' }], rows: [{ A: '1', B: '2' }, { A: '3', B: '4' }] });
+  }));
+  await page.locator('[data-panel="data"]').click();
+  await page.locator('#dataPanel .attr').last().getByRole('button', { name: 'Delete field' }).nth(1).click();
+  const at = await page.evaluate(() => window.designer.state.design.attributes.find((a) => a.name === 't_gone'));
+  expect(at.fields).toEqual([{ name: 'A', type: 'string' }]);
+  expect(at.rows).toEqual([{ A: '1' }, { A: '3' }]);
 });

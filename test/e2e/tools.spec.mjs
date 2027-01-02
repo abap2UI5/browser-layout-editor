@@ -66,6 +66,105 @@ test('on a phone one pane at a time: Controls, Design, Code, Properties', async 
   for (const id of ['#drawer', '#canvasPane', '#inspector']) await expect(page.locator(id)).toBeVisible();
 });
 
+test('a phone held sideways, and a desk zoomed in, have a canvas to work on', async ({ designer: page }) => {
+  // 844x390: a phone; 960x470: a full HD desk at 200%; 320x256: 1280x1024 at 400%
+  for (const [width, height] of [[844, 390], [960, 470], [320, 256]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('#phoneTabs')).toBeVisible();
+    expect((await page.locator('#deviceFrame').boundingBox()).height).toBeGreaterThan(100);
+  }
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await expect(page.locator('#phoneTabs')).toBeHidden();
+});
+
+test('a narrow code pane keeps its Copy button in sight: the split on a laptop, a phone', async ({ designer: page }) => {
+  for (const width of [1440, 1300, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    if (width < 800) await page.locator('#phoneTabs [data-pane="code"]').click();
+    const pane = await page.locator('#codePane').boundingBox();
+    const copy = await page.locator('#btnCopyCode').boundingBox();
+    expect(copy.x + copy.width).toBeLessThanOrEqual(pane.x + pane.width);
+  }
+});
+
+test('on a phone the palette and the Problems bring the pane they name, with what is in it now', async ({ designer: page }) => {
+  // Design only on the desk: the class is not built there
+  await page.locator('[data-view="canvas"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press('Control+k');
+  await page.locator('#cmdkInput').fill('show code');
+  await expect(page.locator('.cmdk-item')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#code')).toContainText('CLASS zcl_my_form');
+  // an edit while the class is on screen
+  await page.evaluate(() => window.designer.commit((d) => { d.className = 'ZCL_OTHER'; d.root.aggs.content[0].props.title = { m: 'b', v: 'NOPE' }; }));
+  await expect(page.locator('#code')).toContainText('CLASS zcl_other');
+
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="issues"]').click();
+  await page.locator('.issue.at .itext', { hasText: 'NOPE' }).click();
+  await expect(page.locator('#inspector')).toBeVisible();
+  await expect(page.locator('.prop[data-prop="title"] .val').locator('input, select')).toBeFocused();
+});
+
+test('what goes wrong in a dialog is said over it, not under it', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('.phone-more').click();
+  await page.locator('[data-action="file"]').click();
+  await page.locator('.phone-sheet #btnImport').click();
+  await page.locator('#dlg').getByRole('button', { name: 'Import', exact: true }).click();
+  const toast = page.locator('#toast');
+  await expect(toast).toHaveText('Nothing to import');
+  await expect(toast).toHaveClass(/show/);
+  // the topmost thing where it stands
+  await expect.poll(() => toast.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el; })).toBe(true);
+  // and it outlives the dialog
+  await page.keyboard.press('Escape');
+  await expect.poll(() => toast.evaluate((el) => el.parentNode === document.body)).toBe(true);
+});
+
+test('the switches say which button holds, also in the system\'s high contrast', async ({ designer: page }) => {
+  const held = () => page.evaluate(() => [...document.querySelectorAll('.stage .seg [aria-pressed="true"]')].map((b) => b.textContent));
+  expect(await held()).toEqual(['Split', 'Edit', 'Desktop', 'ABAP class']);
+  await page.locator('[data-mode="interact"]').click();
+  await page.locator('[data-code="xml"]').click();
+  await page.locator('[data-device="390px"]').click();
+  await page.locator('[data-view="code"]').click();
+  expect(await held()).toEqual(['Code', 'Try', 'Phone', 'XML view']);
+  await page.emulateMedia({ forcedColors: 'active' });
+  const colour = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await colour('[data-mode="interact"]')).not.toBe(await colour('[data-mode="design"]'));
+  expect(await colour('.rail-btn.active')).not.toBe(await colour('.rail-btn[data-panel="data"]'));
+});
+
+test('a finger finds the small controls: 24px at least', async ({ browser, ui5 }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="layers"]').click();
+  const sizes = (sel) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => Math.min(r.width, r.height)));
+  for (const [pane, sel] of [['drawer', '.lrow .caret'], ['canvas', '#crumbs button'], ['code', '.code-head .seg button'], ['inspector', '.kind']]) {
+    await page.locator(`#phoneTabs [data-pane="${pane}"]`).click();
+    expect(Math.min(...await sizes(sel)), sel).toBeGreaterThanOrEqual(24);
+  }
+  await context.close();
+});
+
+test('the context menu scrolls to its last entry on a phone held sideways', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 740, height: 340 });
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="layers"]').click();
+  await page.locator('.lrow[data-id]').nth(4).click({ button: 'right' });
+  const menu = page.locator('.menu.ctx');
+  const box = await menu.boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual(340);
+  const before = await page.locator('.lrow[data-id]').count();
+  await menu.getByRole('menuitem', { name: /^Delete/ }).click();
+  await expect(page.locator('.lrow[data-id]')).toHaveCount(before - 1);
+});
+
 test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.locator('#btnAppSettings').click();
@@ -204,6 +303,20 @@ test('a design that came by link gets no hint strip', async ({ page }) => {
   await waitRendered(page2);
   await expect(page2.locator('#toast')).toContainText('from the link');
   await expect(page2.locator('#first-steps')).toHaveCount(0);
+  // neither does a class: by URL, or handed over by the playground
+  const handedOver = await page.evaluate(async () => {
+    const { playgroundFragment } = await import('./src/handoff.js');
+    return playgroundFragment([{ name: 'zcl_x.clas.abap', source: window.designer.generateClassSource(window.designer.state.design) }]);
+  });
+  for (const address of ['/index.html?src=/test/fixtures/z2ui5_cl_smp_app_493.clas.abap', `/index.html#playground=${handedOver}`]) {
+    await page2.goto('about:blank');
+    await page2.goto(address);
+    await expect(page2.locator('#dlgTitle'), address.slice(0, 20)).toContainText('Opened');
+    await expect(page2.locator('#first-steps'), address.slice(0, 20)).toHaveCount(0);
+  }
+  // a link that names a class and not where it is says what is missing
+  await page2.goto('/index.html?class=ZCL_X');
+  await expect(page2.locator('#toast')).toContainText('repo=');
 });
 
 test('the UI5 of the preview: the releases every tool offers, any version, a URL or latest', async ({ designer: page }) => {

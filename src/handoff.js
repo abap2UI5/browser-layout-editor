@@ -38,8 +38,24 @@ export function fromBase64Url(text) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+// A few kilobytes of a link unpack to gigabytes when somebody wants them
+// to: read piece by piece, and no further than any design or class goes
+const MAX_UNPACKED = 20_000_000;
 export async function inflate(bytes) {
-  return new TextDecoder().decode(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const text = new TextDecoder();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return parts.join('') + text.decode();
+    size += value.length;
+    if (size > MAX_UNPACKED) {
+      reader.cancel().catch(() => {});
+      throw new Error('the link unpacks to more than any design or class holds');
+    }
+    parts.push(text.decode(value, { stream: true }));
+  }
 }
 
 // The way back: the playground's "Open in Layout Editor" hands its app class
@@ -47,7 +63,12 @@ export async function inflate(bytes) {
 // way. Refuses what is not that format rather than guessing at it.
 export async function filesFromPlaygroundFragment(fragment) {
   if (!fragment || fragment[0] !== '2') throw new Error('not a playground link of a version this editor reads');
-  const files = JSON.parse(await inflate(fromBase64Url(fragment.slice(1))));
+  let files;
+  // what the browser says of a fragment cut off on its way ("Failed to
+  // fetch", a position in JSON) tells nobody what to do
+  try { files = JSON.parse(await inflate(fromBase64Url(fragment.slice(1)))); } catch {
+    throw new Error('the link is damaged - it was cut off or changed on its way');
+  }
   if (!Array.isArray(files) || !files.length || files.some((f) => typeof f?.name !== 'string' || typeof f?.source !== 'string')) {
     throw new Error('the link holds no files');
   }

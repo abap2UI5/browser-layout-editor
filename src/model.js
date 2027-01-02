@@ -63,7 +63,7 @@ const MIGRATIONS = {
 };
 
 export function normalizeDesign(d) {
-  if (!d || typeof d !== 'object' || !d.root || typeof d.version !== 'number') throw new Error('not a designer file');
+  if (!isRecord(d) || !isRecord(d.root) || typeof d.version !== 'number') throw new Error('not a designer file');
   if (d.version > DESIGN_VERSION) throw new Error(`a design of version ${d.version} - this editor reads up to ${DESIGN_VERSION}`);
   while (d.version < DESIGN_VERSION) {
     const step = MIGRATIONS[d.version + 1];
@@ -71,8 +71,8 @@ export function normalizeDesign(d) {
     step(d);
     d.version += 1;
   }
-  d.className = String(d.className || 'ZCL_MY_APP');
-  d.description = String(d.description || '');
+  d.className = typeof d.className === 'string' && d.className ? d.className : 'ZCL_MY_APP';
+  d.description = typeof d.description === 'string' ? d.description : '';
   // the ABAP release of the class: 7.02, or nothing for 7.40 and later
   if (d.release === '702') d.release = '702'; else delete d.release;
   d.attributes = (Array.isArray(d.attributes) ? d.attributes : []).filter((a) => a && typeof a === 'object');
@@ -84,27 +84,99 @@ export function normalizeDesign(d) {
     if (f.type === 'table') f.fields = fieldsOf(f.fields);
     return f;
   });
+  // rows are records; the cell of a table field is a list of rows again,
+  // every other cell a single value
+  const rowsOf = (fields, rows) => (Array.isArray(rows) ? rows : []).filter(isRecord).map((r) => {
+    for (const f of fields) {
+      if (f.type === 'table') r[f.name] = rowsOf(f.fields, r[f.name]);
+      else if (r[f.name] != null && typeof r[f.name] === 'object') r[f.name] = '';
+    }
+    return r;
+  });
   for (const a of d.attributes) {
     a.name = String(a.name || '');
     if (!ATTRIBUTE_TYPES.includes(a.type)) a.type = 'string';
     if (a.type === 'table') {
       a.fields = fieldsOf(a.fields);
-      a.rows = Array.isArray(a.rows) ? a.rows.filter((r) => r && typeof r === 'object') : [];
-    }
+      a.rows = rowsOf(a.fields, a.rows);
+    } else if (a.value != null && typeof a.value === 'object') a.value = '';
   }
   d.root.id = 'root';
   d.root.type = 'mvc:View';
+  // every node in the shape the canvas, the panels and the generators read
+  // without asking: a design that is stored is rendered at every start, so
+  // one broken node would keep the editor from starting for good
+  nodeShape(d.root);
+  if (!Array.isArray(d.root.aggs.content)) d.root.aggs.content = [];
+  if (d.namespaces !== undefined && !isRecord(d.namespaces)) delete d.namespaces;
+  // a prefix the view can declare, with the library it stands for
+  if (d.namespaces) d.namespaces = Object.fromEntries(Object.entries(d.namespaces).filter(([p, uri]) => XML_NAME.test(p) && !p.includes(':') && typeof uri === 'string' && uri));
+  // the class a design was imported from: its source and where the chain
+  // stood in it - without both the design is generated as one drawn here
+  const abap = d.abap;
+  const chain = abap && abap.chain;
+  const whole = isRecord(abap) && typeof abap.source === 'string' && isRecord(chain)
+    && [chain.start, chain.end, chain.indent].every((n) => Number.isInteger(n) && n >= 0)
+    && chain.start <= chain.end && chain.end <= abap.source.length;
+  if (abap !== undefined && !whole) delete d.abap;
+  else if (abap) {
+    // the attributes kept as ABAP, by node: [{ name, key, abap }]
+    abap.raw = Object.fromEntries(Object.entries(isRecord(abap.raw) ? abap.raw : {})
+      .filter(([, kept]) => Array.isArray(kept))
+      .map(([id, kept]) => [id, kept.filter((a) => isRecord(a) && typeof a.name === 'string' && typeof a.abap === 'string')]));
+    abap.declared = (Array.isArray(abap.declared) ? abap.declared : []).filter((name) => typeof name === 'string');
+    if (!Number.isInteger(abap.insertAt)) abap.insertAt = null;
+  }
   const seen = new Set(['root']);
   walk(d.root, (n) => {
-    n.props = n.props || {};
-    n.events = n.events || {};
-    n.aggs = n.aggs || {};
     if (n.id === 'root') return true;
     if (typeof n.id !== 'string' || !/^n[0-9a-z]+$/.test(n.id) || seen.has(n.id)) n.id = newId();
     seen.add(n.id);
     return true;
   });
   return d;
+}
+
+const isRecord = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const VALUE_MODES = ['s', 'b', 'f', 'x'];
+
+// One node of a design that comes from outside, and the nodes below it: a
+// type is what a node cannot do without - the file is refused. Everything
+// else is brought into shape: a property is a value { m, v } (a bare text
+// is a static one), an event a name, an aggregation a list of nodes
+export function normalizeNode(n) {
+  nodeShape(n);
+  return n;
+}
+
+// what the view writes as the name of a tag or an attribute, a prefix in
+// front of it or not: anything else - a space, a quote - would end the
+// name there, and the view is no XML or says something else
+const XML_NAME = /^[\p{L}_][\p{L}\p{N}_.-]*(?::[\p{L}_][\p{L}\p{N}_.-]*)?$/u;
+
+function nodeShape(n) {
+  if (!isRecord(n) || typeof n.type !== 'string' || !XML_NAME.test(n.type)) throw new Error('not a designer file');
+  const props = {};
+  for (const [name, value] of Object.entries(isRecord(n.props) ? n.props : {})) {
+    // `id` is the node's own: the canvas writes one on every control
+    if (!XML_NAME.test(name) || name === 'id') continue;
+    if (isRecord(value) && VALUE_MODES.includes(value.m)) {
+      if (value.m !== 's') value.v = value.v == null ? '' : String(value.v);
+      else if (value.v == null || typeof value.v === 'object') value.v = '';
+      props[name] = value;
+    } else if (['string', 'number', 'boolean'].includes(typeof value)) props[name] = { m: 's', v: value };
+  }
+  n.props = props;
+  n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([ev, name]) => XML_NAME.test(ev) && typeof name === 'string'));
+  const aggs = {};
+  for (const [agg, children] of Object.entries(isRecord(n.aggs) ? n.aggs : {})) {
+    // '' holds what an import found without a wrapper tag in a control the
+    // catalogue does not know
+    if (!Array.isArray(children) || (agg !== '' && !XML_NAME.test(agg))) continue;
+    aggs[agg] = children;
+    children.forEach(nodeShape);
+  }
+  n.aggs = aggs;
 }
 
 // The prefix a library gets in this design's view: the catalogue's where
@@ -205,6 +277,17 @@ export function findNode(root, id) {
   return hit;
 }
 
+// findNode( ) for a pass that asks for many nodes of one tree: the tree is
+// walked once - good until the tree changes (`index` is left out)
+function nodeFinder(root) {
+  const hits = new Map();
+  walk(root, (node, parent, agg) => {
+    if (!hits.has(node.id)) hits.set(node.id, { node, parent, agg });
+    return true;
+  });
+  return (id) => hits.get(id) || null;
+}
+
 export function isAncestor(root, ancestorId, id) {
   const a = findNode(root, ancestorId);
   if (!a) return false;
@@ -262,8 +345,8 @@ export function insertNode(design, child, parentId, agg, index) {
   const p = findNode(design.root, parentId);
   if (!p) throw new Error(`no node ${parentId}`);
   const parent = p.node;
-  const target = agg || (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
-  if (!target || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
+  const target = agg ?? (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
+  if (target == null || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
   parent.aggs[target] = parent.aggs[target] || [];
   const list = parent.aggs[target];
   list.splice(index == null || index > list.length ? list.length : index, 0, child);
@@ -271,31 +354,29 @@ export function insertNode(design, child, parentId, agg, index) {
 }
 
 // Where a control dropped ON a node goes: into it when it takes the
-// control, otherwise next to it in its parent
+// control, otherwise next to it in its parent - or as high up as it takes
+// for somebody to take it, next to the branch that was dropped on
 export function dropTarget(design, onId, childType) {
-  const hit = findNode(design.root, onId);
-  if (!hit) return null;
-  const n = hit.node;
-  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? { parentId: n.id, agg: 'content', index: null } : null;
-  const c = getControl(n.type);
-  if (c && c.aggs) {
-    for (const agg of [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean)) {
-      if (aggAccepts(n, agg, childType)) return { parentId: n.id, agg, index: null };
-    }
-  }
-  if (hit.parent && aggAccepts(hit.parent, hit.agg, childType)) {
-    return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
-  }
-  // climb until somebody takes it
-  let cur = hit.parent;
-  while (cur) {
-    const up = findNode(design.root, cur.id);
-    const pc = getControl(cur.type);
-    const agg = cur.type === 'mvc:View' ? (aggAccepts(cur, 'content', childType) ? 'content' : null) : pc && pc.aggs ? Object.keys(pc.aggs).find((a) => aggAccepts(cur, a, childType)) : null;
-    if (agg) return { parentId: cur.id, agg, index: null };
-    cur = up && up.parent;
+  let hit = findNode(design.root, onId);
+  while (hit) {
+    const agg = dropAggFor(hit.node, childType);
+    if (agg != null) return { parentId: hit.node.id, agg, index: null };
+    if (!hit.parent) return null;
+    if (aggAccepts(hit.parent, hit.agg, childType)) return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
+    hit = findNode(design.root, hit.parent.id);
   }
   return null;
+}
+
+// the aggregation of a node a drop on it goes into, null when none takes
+// the control. One the catalogue does not know takes it beside the children
+// it has without a wrapper tag (''), and nowhere else
+function dropAggFor(n, childType) {
+  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? 'content' : null;
+  const c = getControl(n.type);
+  if (!c) return n.aggs[''] ? '' : null;
+  if (!c.aggs) return null;
+  return [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean).find((a) => aggAccepts(n, a, childType)) || null;
 }
 
 export function removeNode(design, id) {
@@ -353,7 +434,10 @@ export function moveNodes(design, ids, parentId, agg, index) {
   const at = target.indexOf(marker);
   target.splice(at, 1);
   for (const [i, x] of list.entries()) {
-    if (!aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
+    // what sits in this list already stays in it, as when it moves alone: an
+    // import may hold what the catalogue would not put there
+    const stays = x.parent === p.node && x.agg === agg;
+    if (!stays && !aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
     target.splice(at + i, 0, x.node);
   }
   return list[list.length - 1].node.id;
@@ -373,12 +457,32 @@ export function duplicateNode(design, id) {
   const hit = findNode(design.root, id);
   if (!hit || !hit.parent) return null;
   const copy = clone(hit.node);
-  walk(copy, (n) => { n.id = newId(); });
+  const ids = new Map();
+  walk(copy, (n) => { const was = n.id; n.id = newId(); ids.set(was, n.id); });
   const list = hit.parent.aggs[hit.agg];
   const c = getControl(hit.parent.type);
   if (c && c.aggs && c.aggs[hit.agg] && c.aggs[hit.agg].single) return null;
   list.splice(hit.index + 1, 0, copy);
+  copyKeptAbap(design, design.abap && design.abap.raw, ids);
   return copy.id;
+}
+
+// An opened class keeps ABAP by node (design.abap.raw, src/clas.js): copies
+// of nodes (`ids`: original id -> copy's id) get what their originals have
+// in `raw` - all but an `id`, which a view has once
+export function copyKeptAbap(design, raw, ids) {
+  if (!raw || !design.abap || !design.abap.raw) return;
+  // the ids the view has: those kept on the controls that are in it
+  const copies = new Set(ids.values());
+  const inView = new Set();
+  walk(design.root, (n) => { if (!copies.has(n.id)) inView.add(n.id); return true; });
+  const taken = new Set(Object.entries(design.abap.raw).filter(([id]) => inView.has(id)).flatMap(([, kept]) => kept.filter((a) => a.name === 'id').map((a) => a.abap)));
+  for (const [was, now] of ids) {
+    // a control that was cut comes back with its id; a copy beside its
+    // original comes without
+    const own = (raw[was] || []).filter((a) => a.name !== 'id' || (!inView.has(was) && !taken.has(a.abap) && taken.add(a.abap)));
+    if (own.length) design.abap.raw[now] = clone(own);
+  }
 }
 
 // the controls `ids`, side by side in one parent, into a new control of
@@ -416,31 +520,45 @@ export function moveItem(list, index, delta) {
 // header the columns fill the scalar fields in their order, and what is
 // left over is counted in `ignored`. Returns { rows, added, ignored }.
 export function parseSampleRows(text, fields, header) {
-  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  if (!lines.length) return { rows: [], added: [], ignored: 0 };
-  const sep = lines.some((l) => l.includes('\t')) ? '\t' : lines[0].includes(';') ? ';' : ',';
-  const cells = (line) => {
-    if (sep === '\t') return line.split('\t');
-    const out = [];
+  const all = String(text || '').replace(/\r\n?/g, '\n');
+  if (!all.trim()) return { rows: [], added: [], ignored: 0 };
+  const sep = all.includes('\t') ? '\t' : all.split('\n').find((l) => l.trim()).includes(';') ? ';' : ',';
+  // The lines, each as its cells. A quote that opens a cell runs to the
+  // quote that closes it - over a separator and over a line end: a
+  // spreadsheet quotes the cell that holds a line break, whatever the
+  // separator. A quote nothing closes is a character like any other
+  const lines = [];
+  const literal = new Set();
+  for (let done = false; !done;) {
+    lines.length = 0;
+    let line = [];
     let cur = '';
+    let opened = -1;
     let quoted = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
+    let closed = false;
+    const endCell = () => { line.push(cur); cur = ''; closed = false; };
+    for (let i = 0; i < all.length; i++) {
+      const ch = all[i];
       if (quoted) {
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') quoted = false; else cur += ch;
-      } else if (ch === '"' && !cur.trim()) { quoted = true; cur = ''; } else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch;
+        if (ch === '"' && all[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') { quoted = false; closed = true; } else cur += ch;
+      } else if (ch === '"' && !cur.trim() && !closed && !literal.has(i)) { quoted = true; opened = i; cur = ''; } else if (ch === sep) endCell();
+      else if (ch === '\n') { endCell(); lines.push(line); line = []; } else cur += ch;
     }
-    out.push(cur);
-    return out;
-  };
+    if (quoted) { literal.add(opened); continue; }
+    endCell();
+    lines.push(line);
+    done = true;
+  }
+  // a line without a cell that holds something is no row
+  const filled = lines.filter((cells) => cells.some((c) => c.trim()));
+  if (!filled.length) return { rows: [], added: [], ignored: 0 };
   const scalar = fields.filter((f) => f.type !== 'table');
   const added = [];
   let columns;
-  let body = lines;
+  let body = filled;
   if (header) {
-    body = lines.slice(1);
-    columns = cells(lines[0]).map((raw) => {
+    body = filled.slice(1);
+    columns = filled[0].map((raw) => {
       let name = raw.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
       if (!name) return null;
       if (!/^[A-Z]/.test(name)) name = `F_${name}`;
@@ -455,9 +573,9 @@ export function parseSampleRows(text, fields, header) {
     columns = scalar;
   }
   let ignored = 0;
-  const rows = body.filter((l) => l.trim()).map((l) => {
+  const rows = body.map((cells) => {
     const row = {};
-    cells(l).forEach((v, i) => {
+    cells.forEach((v, i) => {
       const f = columns[i];
       if (!f) { if (v.trim()) ignored += 1; return; }
       const t = v.trim();
@@ -470,31 +588,75 @@ export function parseSampleRows(text, fields, header) {
 
 // ------------------------------------------------------------- data binding
 
-// The table attribute an aggregation's rows come from, for the node whose
-// properties may then use `f` (field) values: the nearest bound aggregation
-// above it
-export function rowContext(design, id) {
-  let hit = findNode(design.root, id);
-  while (hit && hit.parent) {
-    // the aggregation itself, or the one its templates are for (a grid
-    // table's columns hold the templates of its rows)
-    const pc = getControl(hit.parent.type);
-    const def = pc && pc.aggs && pc.aggs[hit.agg];
-    const boundAgg = def && def.templateFor ? def.templateFor : hit.agg;
-    const binding = hit.parent.props && hit.parent.props[boundAgg];
-    if (binding && binding.m === 'b') {
-      const attr = design.attributes.find((a) => a.name === binding.v);
-      if (attr && attr.type === 'table') return attr;
-    }
-    // rows of a table field of the row above (a list inside a list)
-    if (binding && binding.m === 'f') {
-      const outer = rowContext(design, hit.parent.id);
-      const field = outer && outer.fields.find((f) => f.name === binding.v);
-      if (field && field.type === 'table') return field;
-    }
-    hit = findNode(design.root, hit.parent.id);
+// The path an aggregation's rows come from in a binding written by hand -
+// {/NAME}, {path:'/NAME', sorter:{ ... }}: its own `path`, not the one of a
+// sorter or a filter inside it. Null for anything else
+function bindingPath(text) {
+  const t = String(text).trim();
+  const plain = /^\{\s*(\/?\w+)\s*\}$/.exec(t);
+  if (plain) return plain[1];
+  if (!/^\{.*\}$/s.test(t)) return null;
+  let own = t.slice(1, -1);
+  while (/\{[^{}]*\}/.test(own)) own = own.replace(/\{[^{}]*\}/g, '');
+  const m = /\bpath\s*:\s*(['"])(\/?\w+)\1/.exec(own);
+  return m ? m[2] : null;
+}
+
+// The list whose rows repeat the node of `hit` - of the aggregation it is
+// in: { table, field, arr }, `field` where the rows are those of a table
+// field of the row above; null when nothing repeats it. `inner`: the
+// aggregation of the node the question came up from
+function listAround(design, hit, inner, find) {
+  // the aggregation itself, or the one its templates are for (a grid
+  // table's columns hold the templates of its rows - in `template` alone:
+  // the column itself, its label or its width, is there once)
+  const pc = getControl(hit.parent.type);
+  const def = pc && pc.aggs && pc.aggs[hit.agg];
+  const boundAgg = def && def.templateFor && inner === 'template' ? def.templateFor : hit.agg;
+  const binding = hit.parent.props && hit.parent.props[boundAgg];
+  if (!binding) return null;
+  const path = binding.m === 'x' ? bindingPath(binding.v) : null;
+  const attr = design.attributes.find((a) => (binding.m === 'b' ? a.name === binding.v : path === `/${a.name.toUpperCase()}`));
+  if (attr && attr.type === 'table') return { table: attr, arr: binding.arr };
+  // rows of a table field of the row above (a list inside a list)
+  const fieldName = binding.m === 'f' ? binding.v : path;
+  if (fieldName && !fieldName.startsWith('/')) {
+    const outer = rowContext(design, hit.parent.id, find);
+    const field = outer && outer.fields.find((f) => f.name === fieldName);
+    if (field && field.type === 'table') return { table: field, field: fieldName, arr: binding.arr };
   }
   return null;
+}
+
+// The table attribute an aggregation's rows come from, for the node whose
+// properties may then use `f` (field) values: the nearest bound aggregation
+// above it. `find`: nodeFinder( ) of the tree, where many nodes are asked for
+export function rowContext(design, id, find = (x) => findNode(design.root, x)) {
+  let inner = null;
+  for (let hit = find(id); hit && hit.parent; hit = find(hit.parent.id)) {
+    const list = listAround(design, hit, inner, find);
+    if (list) return list.table;
+    inner = hit.agg;
+  }
+  return null;
+}
+
+// The rows of the model a node is repeated for - the rows of what
+// rowContext( ) names: of the table attribute, of a table field in every
+// row above it, and for a tree of every level of its children. A field a
+// child does not have is undefined there, as it is for UI5
+export function contextRows(design, id, find = (x) => findNode(design.root, x)) {
+  let inner = null;
+  for (let hit = find(id); hit && hit.parent; hit = find(hit.parent.id)) {
+    const list = listAround(design, hit, inner, find);
+    if (list) {
+      const rows = list.field ? contextRows(design, hit.parent.id, find).flatMap((r) => r[list.field] || []) : jsRows(list.table.fields, list.table.rows);
+      const below = (some) => some.flatMap((r) => [r, ...below(Array.isArray(r[list.arr]) ? r[list.arr] : [])]);
+      return list.arr ? below(rows) : rows;
+    }
+    inner = hit.agg;
+  }
+  return [];
 }
 
 // the field a tree repeats its children from: the first table field of
@@ -567,20 +729,6 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
     if (fields[1]) item.props.description = f(1);
     if (fields[2]) item.props.info = f(2);
     node.aggs.items = [item];
-  } else if (node.type === 'Select' || node.type === 'ComboBox') {
-    const item = createNode('core:Item');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
-  } else if (node.type === 'SegmentedButton') {
-    const item = createNode('SegmentedButtonItem');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
   } else if (node.type === 'table:Table') {
     node.aggs.columns = cols.map((fld) => {
       const col = createNode('table:Column', { props: { label: label(fld.name) }, aggs: {} });
@@ -595,6 +743,15 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
       col.aggs.template = [cell];
       return col;
     });
+  } else {
+    // a choice of entries, each with a key and a text: the items of a
+    // Select, the tokens of a MultiInput
+    const item = createNode(getControl(node.type).aggs[agg].allow[0]);
+    if (fields.length) {
+      item.props.key = f(0);
+      item.props.text = fields[1] ? f(1) : f(0);
+    }
+    node.aggs[agg] = [item];
   }
 }
 
@@ -649,9 +806,11 @@ export function collectEvents(design) {
 }
 
 // the path of an attribute in a UI5 expression: /NAME, as abap2UI5 sends
-// it - {/NAME}, {= ${/NAME} }, {path:'/NAME'}
+// it - {/NAME}, {= ${/NAME} }, {path:'/NAME'} - and a path below it
+// ({= ${/T_ROWS/length} }). In upper case, as the model has it: /name is
+// another path, and the class binds nothing for it (src/abap.js)
 function pathPattern(name) {
-  return new RegExp(`([{'"$:\\s])/${name.replace(/[^\w]/g, '')}(?![\\w/])`, 'gi');
+  return new RegExp(`([{'"$:\\s])/${name.replace(/[^\w]/g, '').toUpperCase()}(?!\\w)`, 'g');
 }
 
 // Where an attribute is used - bound, or named in an expression - so the
@@ -680,12 +839,48 @@ export function renameAttribute(design, from, to) {
   });
 }
 
+// rename a field - of the table `design.attributes[idx]`, or of a table
+// field `fieldPath` down - in its rows, in every binding that names it in
+// that context, and in the expressions that do
+export function renameField(design, idx, fieldPath, fi, to) {
+  const at = design.attributes[idx];
+  const list = fieldPath.reduce((fields, name) => fields.find((f) => f.name === name).fields, at.fields);
+  const from = list[fi].name;
+  list[fi].name = to;
+  const renameRows = (rows, depth) => {
+    for (const r of rows || []) {
+      if (depth === fieldPath.length) { if (from in r) { r[to] = r[from]; delete r[from]; } } else renameRows(r[fieldPath[depth]], depth + 1);
+    }
+  };
+  renameRows(at.rows, 0);
+  // the field as a path relative to the row: {NAME}, ${NAME}, path:'NAME'
+  // and the entries of parts:[ ] - not the same word in a text
+  const path = new RegExp(`(\\{\\s*|\\bpath["']?\\s*:\\s*["'])${from}(?!\\w)`, 'g');
+  const part = new RegExp(`(["'])${from}(?!\\w)`, 'g');
+  walk(design.root, (n) => {
+    const ctx = rowContext(design, n.id);
+    const inRow = !!ctx && ctx.fields === list;
+    for (const v of Object.values(n.props || {})) {
+      if (!v) continue;
+      if (inRow && v.m === 'f' && v.v === from) v.v = to;
+      if (inRow && v.m === 'x' && typeof v.v === 'string') {
+        v.v = v.v.replace(path, (m, before) => before + to)
+          .replace(/\bparts["']?\s*:\s*\[[^\]]*\]/g, (parts) => parts.replace(part, (m, quote) => quote + to));
+      }
+      if (v.m === 'b' && v.v === at.name && v.arr === from && !fieldPath.length) v.arr = to;
+    }
+    return true;
+  });
+}
+
 // ------------------------------------------------------------- validation
 
 // the names the generated class uses itself - its methods included: an
 // attribute on_event would clash with the method of that name
 const ABAP_RESERVED = new Set(['client', 'view', 'me', 'result', 'super', 'data', 'type', 'table', 'value', 'line', 'index',
-  'view_display', 'on_event', 'model_init', 'main', 'z2ui5_if_app']);
+  'view_display', 'on_event', 'model_init', 'main', 'z2ui5_if_app',
+  // the constants the class seeds and compares a flag with
+  'abap_true', 'abap_false']);
 
 export function checkClassName(name) {
   if (!name) return 'Class name is empty';
@@ -720,8 +915,12 @@ export function validate(design) {
   const cn = checkClassName(design.className);
   if (cn) issues.push({ level: 'error', text: cn });
   const names = new Set();
+  // what an opened class declares itself stands there as its author wrote
+  // it, and compiled: no name, row type or use of it is the editor's to judge
+  const declared = new Set(((design.abap && design.abap.declared) || []).map((name) => name.toLowerCase()));
+  const own = (a) => !declared.has(a.name.toLowerCase());
   for (const a of design.attributes) {
-    const e = checkAttributeName(a.name);
+    const e = own(a) && checkAttributeName(a.name);
     if (e) issues.push({ level: 'error', text: `Attribute ${a.name}: ${e}` });
     if (names.has(a.name)) issues.push({ level: 'error', text: `Attribute ${a.name} is defined twice` });
     names.add(a.name);
@@ -738,20 +937,52 @@ export function validate(design) {
         }
       };
       checkFields(a.fields, a.name);
-      for (const t of tableTypes(a)) {
+      for (const t of own(a) ? tableTypes(a) : []) {
         if (t.name.length > 30) issues.push({ level: 'error', text: `Table ${a.name}: its row type ${t.name} is longer than 30 characters` });
       }
     }
   }
-  const allTypes = design.attributes.filter((a) => a.type === 'table').flatMap((a) => tableTypes(a).map((t) => [t.name, a.name]));
+  // the row types and the attributes are components of one class, and a
+  // class has one namespace for them: two table fields whose paths spell
+  // the same type (A-B_C and A_B-C), two tables, a type and an attribute
+  const rowType = (a, path) => (path.length ? `${a.name}-${path.join('-')}` : a.name);
   const seenTypes = new Map();
-  for (const [t, owner] of allTypes) {
-    if (seenTypes.has(t) && seenTypes.get(t) !== owner) issues.push({ level: 'error', text: `Tables ${seenTypes.get(t)} and ${owner} share the row type ${t} - rename one` });
-    seenTypes.set(t, seenTypes.get(t) || owner);
+  for (const a of design.attributes.filter((x) => x.type === 'table' && own(x))) {
+    for (const t of tableTypes(a)) {
+      const first = seenTypes.get(t.name);
+      if (!first) { seenTypes.set(t.name, { attr: a, path: t.path }); continue; }
+      issues.push({
+        level: 'error',
+        text: first.attr === a
+          ? `Table ${a.name}: ${rowType(a, first.path)} and ${rowType(a, t.path)} share the row type ${t.name} - rename one of the fields`
+          : `Tables ${first.attr.name} and ${a.name} share the row type ${t.name} - rename one`,
+      });
+    }
+  }
+  for (const a of design.attributes) {
+    const clash = seenTypes.get(a.name);
+    if (clash) issues.push({ level: 'error', text: `Attribute ${a.name} has the name of the row type of ${rowType(clash.attr, clash.path)} - rename one` });
   }
   const attrByName = new Map(design.attributes.map((a) => [a.name, a]));
+  const find = nodeFinder(design.root);
+  // what the view binds and the expressions it holds, collected once: the
+  // attributes ask for it one by one
+  const bound = new Set();
+  const expressions = [];
+  walk(design.root, (n) => {
+    for (const v of Object.values(n.props || {})) {
+      if (v && v.m === 'b') bound.add(v.v);
+      else if (v && v.m === 'x' && typeof v.v === 'string') expressions.push(v.v);
+    }
+    return true;
+  });
+  const isUsed = (name) => {
+    if (bound.has(name)) return true;
+    const re = pathPattern(name);
+    return expressions.some((x) => x.match(re));
+  };
   for (const a of design.attributes) {
-    if (!attributeUsage(design, a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
+    if (own(a) && !isUsed(a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
     const rowValues = (fields, rows, where) => (rows || []).flatMap((r) => fields.flatMap((f) => (f.type === 'table'
       ? rowValues(f.fields || [], r[f.name], `${where}-${f.name}`)
       : [[f.type, r[f.name], `${where}-${f.name}`]])));
@@ -761,6 +992,7 @@ export function validate(design) {
       if (w) issues.push({ level: 'warning', text: `${where}: ${w}` });
     }
   }
+  const sent = new Set([...names, ...((design.abap && design.abap.declared) || [])].map((name) => name.toUpperCase()));
   walk(design.root, (n, parent, agg) => {
     const nodeDef = getControl(n.type);
     // a prefix the View cannot declare: the view does not load
@@ -774,16 +1006,33 @@ export function validate(design) {
       if (v.m === 's') {
         const pd = nodeDef && nodeDef.props && nodeDef.props[p];
         const w = checkStatic(pd, v.v);
-        // a number or an enum value UI5 cannot parse fails the view; a size
-        // or a flag it logs and replaces by the default
-        if (w) issues.push({ level: ['int', 'float', 'enum'].includes(pd.type) ? 'error' : 'warning', text: `${n.type}.${p}: ${w}`, node: n.id, prop: p, fix: { kind: 'resetProp', node: n.id, prop: p, label: 'Reset to default' } });
+        // what UI5 cannot parse fails the view; a flag it takes for false,
+        // and of a number it reads the start (3.0, 3px)
+        if (w) issues.push({ level: pd.type === 'boolean' || (['int', 'float'].includes(pd.type) && !Number.isNaN(parseFloat(v.v))) ? 'warning' : 'error', text: `${n.type}.${p}: ${w}`, node: n.id, prop: p, fix: { kind: 'resetProp', node: n.id, prop: p, label: 'Reset to default' } });
+      }
+      if (v.m === 'x') {
+        // {/NAME}, {= ${/NAME} }, {path:'/NAME'}: the class sends the data of
+        // its attributes, in upper case, and nothing else. An opened class
+        // may declare one the Data tab has not, and a path like /ProductSet
+        // is an OData model's, which a class can set for its view
+        const paths = [...String(v.v ?? '').matchAll(/(?:\{\s*|\bpath\s*:\s*['"])\/([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+        for (const name of new Set(paths)) {
+          if (!sent.has(name) && (name === name.toUpperCase() || sent.has(name.toUpperCase()))) issues.push({ level: 'warning', text: `${n.type}.${p} names /${name}, which is not an attribute - it stays empty`, node: n.id, prop: p });
+        }
+        // and {NAME} in the rows of a table: a field of theirs - a list
+        // bound by hand names fields of its own rows too, in a sorter
+        const ctx = bindableAggs(n).includes(p) ? null : rowContext(design, n.id, find);
+        const fields = ctx ? [...String(v.v ?? '').matchAll(/(?:\{\s*|\bpath\s*:\s*['"])([A-Z][A-Z0-9_]*)(?=\s*[}/'"])/g)].map((m) => m[1]) : [];
+        for (const name of new Set(fields)) {
+          if (!ctx.fields.some((f) => f.name === name)) issues.push({ level: 'warning', text: `${n.type}.${p} names ${name}, and ${ctx.name} has no such field - it stays empty`, node: n.id, prop: p });
+        }
       }
       if (v.m === 'b' && !names.has(v.v)) {
         const isAgg = bindableAggs(n).includes(p);
         const pd = nodeDef && nodeDef.props && nodeDef.props[p];
         issues.push({
           level: 'error', text: `${n.type}.${p} is bound to ${v.v}, which is not an attribute`, node: n.id, prop: p,
-          fix: v.v && !checkAttributeName(v.v) ? { kind: 'createAttribute', name: v.v, type: isAgg ? 'table' : attrTypeFor(pd), label: `Create ${v.v}` } : undefined,
+          fix: v.v && !checkAttributeName(v.v) ? { kind: 'createAttribute', name: v.v, type: isAgg ? 'table' : attrTypeFor(pd), ...startValue(pd), label: `Create ${v.v}` } : undefined,
         });
       }
       else if (v.m === 'b') {
@@ -791,18 +1040,33 @@ export function validate(design) {
         const isAgg = bindableAggs(n).includes(p);
         if (isAgg && attr.type !== 'table') issues.push({ level: 'error', text: `${n.type}.${p} repeats the rows of ${v.v}, which is not a table`, node: n.id });
         if (!isAgg && attr.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table ${v.v} - a property takes a single value`, node: n.id });
-        const nc = getControl(n.type);
-        const def = nc && nc.props && nc.props[p];
-        if (def && !isAgg && !attributeFits(def, attr.type)) issues.push({ level: 'warning', text: `${n.type}.${p} is ${def.type}, ${v.v} is ${attr.type}`, node: n.id });
+        const def = nodeDef && nodeDef.props && nodeDef.props[p];
+        if (def && !isAgg && attr.type !== 'table') {
+          const value = jsValue(attr.type, attr.value);
+          const e = checkBound(n.type, p, def, attr.type, [value]);
+          const said = { type: `${v.v} is ${attr.type}`, empty: `is bound to ${v.v}, which is empty`, value: `is bound to ${v.v}` };
+          if (e) issues.push({ level: e.level, text: boundText(n.type, p, def, e, said), node: n.id, prop: p });
+        }
       }
       if (v.m === 'f') {
-        const ctx = rowContext(design, n.id);
+        const ctx = rowContext(design, n.id, find);
         const field = ctx && ctx.fields.find((f) => f.name === v.v);
         const isAgg = bindableAggs(n).includes(p);
         if (!ctx) issues.push({ level: 'error', text: `${n.type}.${p} uses field ${v.v} outside a bound list`, node: n.id });
         else if (!field) issues.push({ level: 'error', text: `${n.type}.${p}: ${ctx.name} has no field ${v.v}`, node: n.id });
         else if (isAgg && field.type !== 'table') issues.push({ level: 'error', text: `${n.type}.${p} repeats the rows of field ${v.v}, which is not a table`, node: n.id });
         else if (!isAgg && field.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table field ${v.v} - a property takes a single value`, node: n.id });
+        else {
+          const pd = nodeDef && nodeDef.props && nodeDef.props[p];
+          const found = pd && !isAgg ? checkBound(n.type, p, pd, field.type, contextRows(design, n.id, find).map((r) => r[v.v])) : null;
+          // a flag in a text shows as true or false: what binding a list
+          // to a table with one makes, and no problem of the view
+          const e = found && !(field.type === 'bool' && found.level === 'warning') ? found : null;
+          const rows = e && `${e.count} row${e.count === 1 ? '' : 's'} of ${ctx.name}`;
+          const s = e && e.count === 1 ? 's' : '';
+          const said = { type: `field ${v.v} is ${field.type}`, empty: `${rows} leave${s} ${v.v} empty`, value: `${rows} set${s} ${v.v}` };
+          if (e) issues.push({ level: e.level, text: boundText(n.type, p, pd, e, said), node: n.id, prop: p });
+        }
       }
     }
     for (const [e, name] of Object.entries(n.events || {})) {
@@ -812,16 +1076,19 @@ export function validate(design) {
     for (const a of bindableAggs(n)) {
       const b = n.props[a];
       const def = getControl(n.type).aggs[a];
-      if (b && (b.m === 'b' || b.m === 'f') && !def.noTemplate && (n.aggs[a] || []).length !== 1) {
+      if (b && b.v && (b.m !== 's') && !def.noTemplate && (n.aggs[a] || []).length !== 1) {
         const many = (n.aggs[a] || []).length > 1;
         // a template built from the fields replaces columns built by hand,
         // and needs a table to build from: offered only where neither stands
         // in its way
-        const fromTable = b.m === 'f' || (attrByName.get(b.v) && attrByName.get(b.v).type === 'table');
+        const ctx = b.m === 'f' ? rowContext(design, n.id, find) : null;
+        const source = b.m === 'b' ? attrByName.get(b.v) : ctx && ctx.fields.find((f) => f.name === b.v);
+        const fromTable = source && source.type === 'table';
         const ownColumns = n.type === 'Table' && (n.aggs.columns || []).length > 0;
         const fix = many ? { kind: 'template', node: n.id, agg: a, label: 'Keep the first as template' }
           : fromTable && !ownColumns ? { kind: 'template', node: n.id, agg: a, label: 'Build a template' } : undefined;
-        issues.push({ level: 'warning', text: `${n.type}: a bound ${a} aggregation needs exactly one template item`, node: n.id, fix });
+        // none fails the view; of several UI5 takes one
+        issues.push({ level: many ? 'warning' : 'error', text: `${n.type}: a bound ${a} aggregation needs exactly one template item`, node: n.id, fix });
       }
       if (n.type === 'Tree' && !(b && (b.m === 'b' || b.m === 'f' || b.m === 'x'))) {
         issues.push({ level: 'error', text: 'Tree: its items have to be bound to a table - UI5 fails on static tree items', node: n.id, fix: { kind: 'nodesTable', node: n.id, agg: a, label: 'Create nodes table' } });
@@ -832,10 +1099,12 @@ export function validate(design) {
       }
     }
     const c = getControl(n.type);
-    if (c && c.input && !rowContext(design, n.id)) {
+    if (c && c.input && !rowContext(design, n.id, find)) {
       const v = n.props[c.input];
       const wired = (v && (v.m === 'b' || v.m === 'x')) || Object.values(n.events || {}).some(Boolean);
-      if (!wired) issues.push({ level: 'info', text: `${n.type}: what the user enters goes nowhere - bind ${c.input} to an attribute (or name an event)`, node: n.id, prop: c.input, fix: { kind: 'bindNew', node: n.id, prop: c.input, label: 'Bind to a new attribute' } });
+      const def = c.props && c.props[c.input];
+      if (!wired && def && def.texts) issues.push({ level: 'info', text: `${n.type}: what the user selects goes nowhere - ${c.input} takes a list of texts, which no attribute of the Data tab is`, node: n.id, prop: c.input });
+      else if (!wired) issues.push({ level: 'info', text: `${n.type}: what the user enters goes nowhere - bind ${c.input} to an attribute (or name an event)`, node: n.id, prop: c.input, fix: { kind: 'bindNew', node: n.id, prop: c.input, label: 'Bind to a new attribute' } });
     }
     if (parent && !CONTROLS[n.type] && n.type !== 'mvc:View') {
       issues.push({ level: 'info', text: `${n.type} is not in the palette - not checked against UI5 1.71`, node: n.id });
@@ -844,6 +1113,8 @@ export function validate(design) {
   });
   return issues;
 }
+
+const oneOf = (def) => (def.values && def.values.length ? `; it takes ${def.values.join(', ')}` : '');
 
 // the range of ABAP's type i
 const INT_MIN = -2147483648n;
@@ -861,9 +1132,8 @@ export function checkValue(type, v) {
     if (!Number.isFinite(n)) return `"${t}" is not a number`;
     // p LENGTH 16 DECIMALS 2 holds 29 digits before the point
     if (Math.abs(n) >= 1e29) return `"${t}" is too large for p LENGTH 16 DECIMALS 2 (29 digits before the point) - the class dumps`;
-    // from 1e14 on a JS number has no exact cents: the preview shows it rounded
-    if (Math.abs(n) >= 1e14) return `"${t}" is too large for the preview to show exactly (14 digits before the point at most)`;
     if (/^-?\d*\.\d{3,}$/.test(t) || (/e/i.test(t) && n !== Math.round(n * 100) / 100)) return `"${t}" has more than 2 decimals - the class rounds it`;
+    if (typeof cents(t) === 'string') return `"${t}" has more than 15 digits - abap2UI5 sends it as a text, not as a number`;
   }
   if (type === 'int' && !/^-?\d+$/.test(t)) return `"${t}" is not a whole number`;
   if (type === 'int' && (BigInt(t) < INT_MIN || BigInt(t) > INT_MAX)) return `"${t}" is outside the range of type i (${INT_MIN} to ${INT_MAX}) - the class dumps`;
@@ -887,12 +1157,59 @@ export function checkStatic(def, v) {
   if (def.type === 'float' && !/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)) return `"${t}" is not a number`;
   if (def.type === 'boolean' && t !== 'true' && t !== 'false') return `"${t}" is not true or false`;
   if (def.type === 'cssSize' && !CSS_SIZE.test(t)) return `"${t}" is not a CSS size - e.g. 10rem, 50%, 200px or auto`;
-  if (def.type === 'enum' && def.values && !def.values.includes(t)) return `"${t}" is not one of ${def.values.join(', ')}`;
+  if (def.pattern && !def.pattern.test(t)) return `"${t}" is not of the form UI5 takes - e.g. ${def.sample}`;
+  if (def.type === 'enum' && def.values && !def.values.includes(t) && !(def.also && def.also.test(t))) return `"${t}" is not one of ${def.values.join(', ')}`;
   return null;
+}
+
+// UI5 checks what a binding brings strictly, and a value the property does
+// not take fails the view - a text for a flag, a number for a size. These
+// take a text for a number all the same, in setters of their own
+const READS_TEXT = ['ProgressIndicator.percentValue', 'StepInput.value', 'StepInput.min', 'StepInput.max', 'RangeSlider.value'];
+
+// Does property `p` of a `type` take the `values` the model has for it,
+// those of an attribute or a field of `attrType`? Null when it does, else
+// { level, kind: type|long|empty|value, count, text }: the type does not fit
+// (`long`: a decimal too long to be sent as a number, `texts`: a list is
+// wanted), or
+// `count` of the values are empty or wrong (`text`: the first of them)
+function checkBound(type, p, def, attrType, values) {
+  const text = ['string', 'date', 'time'].includes(attrType);
+  const number = attrType === 'int' || attrType === 'decimal';
+  if (def.type === 'boolean' && attrType !== 'bool') return { level: 'error', kind: 'type' };
+  if (def.type === 'int' && !number) return { level: 'error', kind: 'type' };
+  if (def.type === 'float' && !number) return { level: READS_TEXT.includes(`${type}.${p}`) ? 'warning' : 'error', kind: 'type' };
+  if (def.list || (!text && (def.pattern || def.loose || ['enum', 'cssSize', 'uri', 'icon'].includes(def.type)))) return { level: 'error', kind: 'type' };
+  const set = values.filter((v) => v !== undefined);
+  // a decimal of more than 15 digits comes as a text
+  if (['int', 'float'].includes(def.type) && set.some((v) => typeof v === 'string')) return { level: 'error', kind: 'long' };
+  if (def.type === 'int' && attrType === 'decimal') return { level: set.every(Number.isInteger) ? 'warning' : 'error', kind: 'type' };
+  const empty = def.type === 'enum' || (def.pattern && !def.pattern.test('')) ? set.filter((v) => v === '').length : 0;
+  if (empty) return { level: 'error', kind: 'empty', count: empty };
+  const wrong = text ? set.map((v) => checkStatic(def, v)).filter(Boolean) : [];
+  if (wrong.length) return { level: 'error', kind: 'value', count: wrong.length, text: wrong[0] };
+  if (def.texts) return { level: 'warning', kind: 'texts' };
+  return attributeFits(def, attrType) ? null : { level: 'warning', kind: 'type' };
+}
+
+// what checkBound( ) found, in words: `said` names the attribute or the rows
+function boundText(type, p, def, e, said) {
+  if (e.kind === 'type') return `${type}.${p} is ${def.type}, ${said.type}${e.level === 'error' ? ' - UI5 fails the view on it' : ''}`;
+  if (e.kind === 'long') return `${type}.${p} is ${def.type}, ${said.type}, and a decimal of more than 15 digits is sent as a text - UI5 fails the view on it`;
+  if (e.kind === 'texts') return `${type}.${p} takes a list, ${said.type}: UI5 makes one entry of it, and what the user selects does not come back`;
+  const sep = said[e.kind].startsWith('is ') ? ' ' : ': ';
+  if (e.kind === 'empty') return `${type}.${p}${sep}${said.empty} - UI5 fails the view on an empty ${p}${oneOf(def)}`;
+  return `${type}.${p}${sep}${said.value}: ${e.text} - UI5 fails the view on it`;
 }
 
 // Does an attribute of `attrType` fit a property of `def`? A boolean takes
 // a flag, a number a number, text takes anything that prints
+// the value a new attribute for a property starts with, where an empty one
+// fails the view: the first of an enumeration
+function startValue(def) {
+  return def && def.type === 'enum' && def.values && def.values.length ? { value: def.values[0] } : {};
+}
+
 // the attribute type a property binds best: a flag, a number, a text
 export function attrTypeFor(def) {
   if (def && def.type === 'boolean') return 'bool';
@@ -950,20 +1267,42 @@ function jsRows(fields, rows) {
   });
 }
 
+// What abap2UI5 sends of the p LENGTH 16 DECIMALS 2 that holds the text `t`.
+// Digits as typed reach the class as they are, and ABAP rounds them half
+// away from zero - on the digits, where a JS number has no exact 1.005.
+// Anything else (.5, 1e3) the generator writes with toFixed( ), so that is
+// what counts. A number of more than 15 significant digits, which a JS
+// number does not keep, goes to the browser as a text
+function cents(t) {
+  const n = Number(t) || 0;
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t) || /^(-?)(\d+)\.(\d+)$/.exec(n.toFixed(2));
+  if (!m) return n;
+  const dec = (m[3] || '').padEnd(3, '0');
+  const hundredths = BigInt(m[2] + dec.slice(0, 2)) + (dec[2] >= '5' ? 1n : 0n);
+  const digits = String(hundredths);
+  if (digits.replace(/0+$/, '').length > 15) return `${m[1]}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  return (m[1] ? -1 : 1) * (Number(hundredths) / 100) + 0;
+}
+
 // what abap2UI5 sends for the value model_init seeds: the class rounds a
 // decimal to 2 places and pads a time to seconds, so does the canvas
 function jsValue(type, v) {
   if (type === 'bool') return v === true || v === 'true' || v === 'X';
   // + 0: a -0 is a 0, as abap2UI5 sends it
   if (type === 'int') return v === '' || v == null ? 0 : (parseInt(v, 10) || 0) + 0;
-  if (type === 'decimal') return v === '' || v == null ? 0 : Math.round((Number(String(v).trim()) || 0) * 100) / 100 + 0;
-  // midnight is ABAP's initial time, which abap2UI5 sends as no time
-  if (type === 'time') {
-    const t = /^\d{2}:\d{2}$/.test(String(v)) ? `${v}:00` : v == null ? '' : String(v);
-    return t === '00:00:00' ? '' : t;
+  if (type === 'decimal') return v === '' || v == null ? 0 : cents(String(v).trim());
+  // a date or a time the class cannot write (01.02.2024, 8:30) is not in
+  // it, and the initial one - midnight - abap2UI5 sends as none
+  if (type === 'date') {
+    const d = /^(\d{4})(\d\d)(\d\d)$/.exec(String(v ?? '').replace(/-/g, ''));
+    return d && d[0] !== '00000000' ? d.slice(1).join('-') : '';
   }
-  if (type === 'date' && v === '0000-00-00') return '';
-  // the control characters XML forbids: abap2UI5 drops them, the class
+  if (type === 'time') {
+    const t = /^(\d\d)(\d\d)(\d\d)?$/.exec(String(v ?? '').replace(/:/g, ''));
+    const hms = t ? [t[1], t[2], t[3] || '00'].join(':') : '';
+    return hms === '00:00:00' ? '' : hms;
+  }
+  // the characters XML forbids (XML_FORBIDDEN of src/xml.js): the class
   // does not write them
-  return v == null ? '' : String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  return v == null ? '' : String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\p{Cs}]/gu, '');
 }

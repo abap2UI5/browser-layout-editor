@@ -58,7 +58,7 @@ test('B4: a binding has to fit - rows take a table, a property a scalar, a boole
   assert.ok(errors(d).some((t) => t.includes('takes a single value')));
   input.props.value = { m: 'b', v: 'name' };
   input.props.enabled = { m: 'b', v: 'name' };
-  assert.ok(validate(d).some((i) => i.level === 'warning' && i.text.includes('enabled is boolean')));
+  assert.ok(errors(d).includes('Input.enabled is boolean, name is string - UI5 fails the view on it'));
   assert.equal(attributeFits({ type: 'boolean' }, 'bool'), true);
   assert.equal(attributeFits({ type: 'boolean' }, 'string'), false);
   assert.equal(attributeFits({ type: 'float' }, 'decimal'), true);
@@ -118,6 +118,37 @@ test('a drop lands in the control when it takes it, else next to it, else higher
   assert.deepEqual(dropTarget(d, 'root', 'Page'), { parentId: 'root', agg: 'content', index: null });
 });
 
+test('a drop that goes higher up lands next to the branch it was dropped on, not in the header of the page', () => {
+  const d = createDesign();
+  const tbl = createNode('Table');
+  insertNode(d, tbl, page(d).id);
+  insertNode(d, createNode('Text'), page(d).id);
+  const header = tbl.aggs.columns[0].aggs.header[0];
+  // the text of a column header is selected, a click inserts a Button
+  assert.deepEqual(dropTarget(d, header.id, 'Button'), { parentId: page(d).id, agg: 'content', index: 2 });
+  assert.deepEqual(dropTarget(d, header.id, 'Column'), { parentId: tbl.id, agg: 'columns', index: 1 });
+  // and where the branch's aggregation does not take it, one that does
+  const bar = createNode('OverflowToolbar');
+  insertNode(d, bar, page(d).id, 'footer');
+  assert.deepEqual(dropTarget(d, bar.id, 'Table').agg, 'content');
+});
+
+test('the children of a control the catalogue does not know: a stored design keeps them, and a drop goes beside them', async () => {
+  const { fromXml } = await import('../src/xml.js');
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:html="http://www.w3.org/1999/xhtml"><Page><html:div><Text text="a"/></html:div></Page></mvc:View>', createDesign());
+  const before = toXml(d);
+  // what the editor does at every start with the design in the browser
+  normalizeDesign(d);
+  assert.equal(toXml(d), before);
+  const div = page(d).aggs.content[0];
+  for (const on of [div.id, div.aggs[''][0].id]) {
+    const t = dropTarget(d, on, 'Button');
+    assert.equal(t.parentId, div.id);
+    insertNode(d, createNode('Button'), t.parentId, t.agg, t.index);
+  }
+  assert.deepEqual(div.aggs[''].map((n) => n.type), ['Text', 'Button', 'Button']);
+});
+
 test('the row context of a template is the table its list repeats', () => {
   const d = createDesign();
   d.attributes = [table('t', ['A', 'B'], [{ A: '1', B: '2' }])];
@@ -131,6 +162,46 @@ test('the row context of a template is the table its list repeats', () => {
   assert.deepEqual(errors(d), []);
   unbindList(d, tbl.id, 'items');
   assert.ok(errors(d).some((t) => t.includes('outside a bound list')));
+});
+
+test('a list bound by hand - with a sorter - repeats its rows too; the column of a grid table does not', () => {
+  const d = createDesign();
+  d.attributes = [table('t_i', ['T'], [{ T: 'a' }])];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_i');
+  const item = list.aggs.items[0];
+  for (const v of ["{path:'/T_I', sorter:{path:'T'}}", "{ sorter: { path: 'X' }, path: '/T_I' }", '{/T_I}']) {
+    list.props.items = { m: 'x', v };
+    assert.equal(rowContext(d, item.id).name, 't_i', v);
+    assert.deepEqual(errors(d), []);
+  }
+  list.aggs.items = [];
+  assert.match(errors(d)[0], /needs exactly one template/);
+  const grid = createNode('table:Table');
+  d.root.aggs.content = [grid];
+  bindListToTable(d, grid.id, 'rows', 't_i');
+  const col = grid.aggs.columns[0];
+  assert.equal(rowContext(d, col.aggs.template[0].id).name, 't_i');
+  assert.equal(rowContext(d, col.id), null);
+  col.props.label = { m: 'f', v: 'T' };
+  assert.match(errors(d)[0], /table:Column.label uses field T outside a bound list/);
+});
+
+test('binding any list of the catalogue to a table gives it one template of the row\'s fields', async () => {
+  const { CONTROLS } = await import('../src/catalog.js');
+  const { bindableAggs, hasOwnTemplate } = await import('../src/model.js');
+  for (const type of Object.keys(CONTROLS).filter((t) => bindableAggs({ type: t }).length)) {
+    const d = createDesign();
+    d.attributes = [table('t', ['KEY', 'TEXT'], [{ KEY: 'A', TEXT: 'a' }])];
+    const list = createNode(type);
+    const [agg] = bindableAggs(list);
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, agg, 't');
+    assert.deepEqual(validate(d).filter((i) => i.level !== 'info'), [], type);
+    assert.match(toXml(d), /\{KEY\}/, type);
+    assert.equal(hasOwnTemplate(list, agg, d), false, `${type}: bound anew without asking`);
+  }
 });
 
 test('attributes: usage, rename and the preview model', () => {
@@ -156,6 +227,49 @@ test('an attribute named in an expression is used, and renamed with it', () => {
   assert.equal(attributeUsage(d, 'name'), 1);
   renameAttribute(d, 'name', 'title');
   assert.equal(text.props.text.v, '{= ${/TITLE} || ${/NAMES} }');
+});
+
+test('a renamed field is renamed in the bindings and the expressions of its rows, and nowhere else', async () => {
+  const { renameField } = await import('../src/model.js');
+  const d = createDesign();
+  d.attributes = [table('t', ['STATUS', 'STATUS2'], [{ STATUS: 'a', STATUS2: 'b' }]), table('other', ['STATUS'], [{ STATUS: 'c' }])];
+  const [lt, lo] = ['t', 'other'].map((name) => {
+    const list = createNode('List');
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, 'items', name);
+    return list.aggs.items[0];
+  });
+  const expression = "STATUS {= ${STATUS} === 'STATUS' } {STATUS2} {path: 'STATUS', formatter: '.f'} {parts: ['STATUS2', 'STATUS']} {/STATUS}";
+  lt.props.info = { m: 'x', v: expression };
+  lo.props.info = { m: 'x', v: expression };
+  renameField(d, 0, [], 0, 'STATE');
+  assert.equal(lt.props.title.v, 'STATE');
+  assert.equal(lt.props.info.v, "STATUS {= ${STATE} === 'STATUS' } {STATUS2} {path: 'STATE', formatter: '.f'} {parts: ['STATUS2', 'STATE']} {/STATUS}");
+  assert.equal(lo.props.title.v, 'STATUS');
+  assert.equal(lo.props.info.v, expression);
+  assert.deepEqual(d.attributes[0].rows, [{ STATUS2: 'b', STATE: 'a' }]);
+});
+
+test('an expression that names an attribute the class has not is said', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 'name', type: 'string', value: '' }];
+  const text = createNode('Text');
+  text.props.text = { m: 'x', v: "{= ${/NAME} + ${/GONE} + ${/GONE} + ${device>/system/phone} + ${/ProductSet} + ${/name} + '/NO' }" };
+  insertNode(d, text, page(d).id);
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'text').map((i) => i.text), ['GONE', 'name'].map((x) => `Text.text names /${x}, which is not an attribute - it stays empty`));
+});
+
+test('an expression that names a field its rows have not is said', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 't_rows', type: 'table', fields: [{ name: 'PRICE', type: 'int' }], rows: [] }];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_rows');
+  const [item] = list.aggs.items;
+  item.props.info = { m: 'x', v: "{= ${PRICE} > 5 ? ${GONE} : '{' }" };
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'info').map((i) => i.text), ['StandardListItem.info names GONE, and t_rows has no such field - it stays empty']);
+  item.props.info.v = "{path:'PRICE'} {PRICE}";
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'info'), []);
 });
 
 test('an attribute may not take the name of a method of the class', () => {
@@ -194,7 +308,7 @@ test('B8: a decimal with 3 decimals and a time without seconds are flagged, the 
   assert.ok(w.some((t) => t.includes('at:') && t.includes('hh:mm:ss')));
   assert.ok(w.some((t) => t.includes('day:')));
   assert.ok(w.some((t) => t.includes('n:')));
-  assert.deepEqual(previewModel(d), { AMOUNT: 1.23, AT: '12:30:00', DAY: '1.1.2026', N: 1 });
+  assert.deepEqual(previewModel(d), { AMOUNT: 1.23, AT: '12:30:00', DAY: '', N: 1 });
 });
 
 test('B10: a design from a file gets ids the canvas can find', () => {
@@ -221,7 +335,7 @@ test('a design of an older version is migrated, a newer one refused', () => {
   assert.throws(() => normalizeDesign(d), /no migration/);
 });
 
-test('a static value UI5 cannot take is said: a number or an enum fails the view, a size is logged', () => {
+test('a static value UI5 cannot take is said: a size or an enum fails the view, of a number it reads the start', () => {
   const d = createDesign();
   const form = createNode('form:SimpleForm');
   form.props.columnsM = { m: 's', v: 'abc' };
@@ -229,10 +343,38 @@ test('a static value UI5 cannot take is said: a number or an enum fails the view
   insertNode(d, form, page(d).id);
   const issues = validate(d);
   assert.ok(issues.some((i) => i.level === 'error' && /columnsM: "abc" is not a whole number/.test(i.text)));
-  assert.ok(issues.some((i) => i.level === 'warning' && /width: "1.5" is not a CSS size/.test(i.text)));
+  assert.ok(issues.some((i) => i.level === 'error' && /width: "1.5" is not a CSS size/.test(i.text)));
+  form.props.columnsM.v = '3.0';
+  assert.equal(validate(d).find((i) => /columnsM/.test(i.text)).level, 'warning');
   form.props.columnsM.v = '2';
   form.props.width.v = 'calc(100% - 2rem)';
   assert.ok(!validate(d).some((i) => /columnsM|width/.test(i.text)));
+  // texts with a form of their own
+  const one = (type, prop, v) => {
+    d.root.aggs.content = [createNode(type)];
+    d.root.aggs.content[0].props[prop] = { m: 's', v };
+    return errors(d).length;
+  };
+  assert.deepEqual(['XL3 L4 M6 S12', 'l4 m6', 'foo', 'L13'].map((v) => one('l:Grid', 'defaultSpan', v)), [0, 0, 1, 1]);
+  assert.deepEqual(['gold,red', 'gold', 'gold, red'].map((v) => one('ColorPalette', 'colors', v)), [0, 1, 1]);
+  assert.deepEqual(['Error', 'Indication03', 'Good'].map((v) => one('ObjectStatus', 'state', v)), [0, 0, 1]);
+});
+
+test('the checks walk a large view a few times, not once per control and attribute', () => {
+  const d = createDesign();
+  const fields = Array.from({ length: 60 }, (_, i) => ({ name: `F${i}`, type: 'string' }));
+  d.attributes = Array.from({ length: 30 }, (_, i) => ({ name: `v_${i}`, type: 'string', value: '' }));
+  d.attributes.push({ name: 't_rows', type: 'table', fields, rows: [{}] });
+  const list = createNode('Table');
+  d.root.aggs.content = [list];
+  bindListToTable(d, list.id, 'items', 't_rows');
+  // every walk of the tree starts by reading the root's aggregations
+  let walks = 0;
+  const { aggs } = d.root;
+  Object.defineProperty(d.root, 'aggs', { get: () => { walks += 1; return aggs; } });
+  const issues = validate(d);
+  assert.equal(issues.filter((i) => i.fix?.kind === 'removeAttribute').length, 30);
+  assert.ok(walks < 20, `${walks} walks`);
 });
 
 test('the rows of a grid table come from its binding: nothing is dropped into them', () => {
@@ -362,6 +504,17 @@ test('the canvas shows what abap2UI5 sends: midnight is no time, .5 and 1e3 are 
   assert.ok(validate(d).some((i) => i.level === 'warning' && /at: midnight/.test(i.text)));
 });
 
+test('a date or a time in another shape is on the canvas what the class makes of it', async () => {
+  const { abapValue } = await import('../src/abap.js');
+  const shown = (type, value) => previewModel({ attributes: [{ name: 'a', type, value }] }).A;
+  const cases = [['date', '01.02.2024', ''], ['date', '2024-1-2', ''], ['date', '20240102', '2024-01-02'], ['date', '2024-01-02', '2024-01-02'],
+    ['time', '8:30', ''], ['time', '0830', '08:30:00'], ['time', '083015', '08:30:15'], ['time', '000000', '']];
+  for (const [type, v, sent] of cases) {
+    assert.equal(shown(type, v), sent, v);
+    assert.equal(abapValue(type, v) === null, sent === '', v);
+  }
+});
+
 test('a number too large for its type is warned about, and a decimal is never written with an exponent', async () => {
   const { generateClass } = await import('../src/abap.js');
   const { checkValue } = await import('../src/model.js');
@@ -378,13 +531,13 @@ test('a number too large for its type is warned about, and a decimal is never wr
   assert.match(src, /neg\s+= '-25000000000000000000000\.00'\./);
   assert.match(src, /wide\s+= 123456789012345678901234\./, 'an int is written as typed');
   const warnings = validate(d).filter((i) => i.level === 'warning').map((i) => i.text);
-  for (const name of ['amt', 'neg', 'q', 'n', 'lo', 'wide']) assert.ok(warnings.some((t) => t.startsWith(`${name}: `)), name);
+  for (const name of ['q', 'n', 'lo', 'wide']) assert.ok(warnings.some((t) => t.startsWith(`${name}: `)), name);
   assert.match(checkValue('int', '2147483648'), /outside the range of type i/);
   assert.equal(checkValue('int', '2147483647'), null);
   assert.equal(checkValue('int', '-2147483648'), null);
   assert.match(checkValue('decimal', '1e29'), /too large for p LENGTH 16 DECIMALS 2/);
-  assert.match(checkValue('decimal', '100000000000000'), /preview/);
-  assert.equal(checkValue('decimal', '99999999999999.99'), null);
+  assert.equal(checkValue('decimal', '100000000000000'), null);
+  assert.match(checkValue('decimal', '99999999999999.99'), /sends it as a text/);
 });
 
 test('a control copied into another design brings its namespace: the paste declares it, an undeclared prefix is an error', async () => {
@@ -535,6 +688,9 @@ test('a check that can be fixed says how - and the fix is data, not code', () =>
   assert.deepEqual(fix(/is bound to missing_name/), { kind: 'createAttribute', name: 'missing_name', type: 'string', label: 'Create missing_name' });
   assert.equal(issues.find((i) => /is bound to missing_name/.test(i.text)).prop, 'value');
   assert.equal(fix(/unused is public/).kind, 'removeAttribute');
+  // an empty enumeration would be the next problem
+  input.props.valueState = { m: 'b', v: 'missing_state' };
+  assert.equal(validate(d).find((i) => /is bound to missing_state/.test(i.text)).fix.value, 'None');
   assert.equal(fix(/Tree: its items/).kind, 'nodesTable');
   assert.doesNotThrow(() => JSON.stringify(issues));
 });
@@ -558,6 +714,19 @@ test('several nodes move together, in the order of the view, before the node at 
   assert.equal(moveNodes(d, [box.id, b.id], box.id, 'items', null), null);
 });
 
+test('several nodes of one list change places there, also where the catalogue would not put them', async () => {
+  const { moveNodes } = await import('../src/model.js');
+  const d = createDesign();
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  // as an import brings it: items of a library the catalogue does not know
+  list.aggs.items = ['a', 'b', 'c'].map((t) => ({ ...createNode('Text', { props: { text: t } }), type: 'my:Item' }));
+  const [a, b, c] = list.aggs.items;
+  moveNodes(d, [a.id, b.id], list.id, 'items', null);
+  assert.deepEqual(list.aggs.items, [c, a, b]);
+  assert.throws(() => moveNodes(d, [page(d).aggs.content[0].id], list.id, 'items', null));
+});
+
 test('"Build a template" is offered only where it replaces nothing built by hand and has a table to build from', () => {
   const d = createDesign();
   d.attributes = [table('t_items', ['TITLE'], [])];
@@ -571,4 +740,198 @@ test('"Build a template" is offered only where it replaces nothing built by hand
   assert.equal(fixOf().label, 'Build a template');
   t.props.items.v = 'missing';
   assert.equal(fixOf(), undefined, 'no table to build from');
+});
+
+test('a design from outside is brought into shape, and one with a node that has no type is refused', () => {
+  // a node without a type: nothing can render it, and stored it would be
+  // rendered at every start
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ props: {} }] } } }), /not a designer file/);
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 'Page', aggs: { content: ['Text'] } }] } } }), /not a designer file/);
+  assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 7 }] } } }), /not a designer file/);
+  const d = normalizeDesign({
+    version: 1,
+    root: {
+      aggs: {
+        content: [{
+          type: 'Page',
+          props: { title: 'a bare text', showHeader: true, busy: null, class: { m: '?', v: 'x' }, text: { m: 'b', v: 7 } },
+          events: { press: 'GO', tap: 5 },
+          aggs: { content: { type: 'Text' }, footer: [{ type: 'Text', props: 'none' }] },
+        }],
+      },
+    },
+    namespaces: ['not a record'],
+    abap: { source: 'CLASS x.', chain: { start: 5, end: 1, indent: 4 } },
+  });
+  const p = page(d);
+  assert.deepEqual(p.props, { title: { m: 's', v: 'a bare text' }, showHeader: { m: 's', v: true }, text: { m: 'b', v: '7' } });
+  assert.deepEqual(p.events, { press: 'GO' });
+  assert.deepEqual(Object.keys(p.aggs), ['footer'], 'an aggregation is a list of nodes');
+  assert.deepEqual(p.aggs.footer[0].props, {});
+  assert.equal(d.namespaces, undefined);
+  assert.equal(d.abap, undefined, 'a chain that does not lie in the source: the design is one drawn here');
+  // and the class and the view of what is left can be written
+  assert.match(generateClass(d), /\)->ele\( `Page`/);
+  assert.match(toXml(d), /<Page/);
+});
+
+test('two fields of a table whose paths spell one row type, and an attribute with the name of a row type, are problems', () => {
+  const d = createDesign();
+  const sub = (name, inner) => ({ name, type: 'table', fields: [{ name: inner, type: 'table', fields: [{ name: 'X', type: 'string' }] }] });
+  d.attributes = [{ name: 't_x', type: 'table', fields: [sub('A', 'B_C'), sub('A_B', 'C')], rows: [] }];
+  assert.equal(typeName(d.attributes[0], ['A', 'B_C']), typeName(d.attributes[0], ['A_B', 'C']));
+  assert.deepEqual(errors(d), ['Table t_x: t_x-A-B_C and t_x-A_B-C share the row type ty_s_x_a_b_c - rename one of the fields']);
+  d.attributes = [table('t_rows', ['A'], []), { name: 'ty_s_rows', type: 'string', value: '' }];
+  assert.deepEqual(errors(d), ['Attribute ty_s_rows has the name of the row type of t_rows - rename one']);
+  d.attributes = [table('t_rows', ['A'], []), table('rows', ['A'], [])];
+  assert.deepEqual(errors(d), ['Tables t_rows and rows share the row type ty_s_rows - rename one']);
+});
+
+test('an enumeration bound to an empty sample value is a problem: UI5 fails the view on it', () => {
+  const d = createDesign();
+  d.attributes = [table('t_items', ['TITLE', 'STATE'], [{ TITLE: 'a', STATE: 'Success' }]), { name: 'state', type: 'string', value: 'Active' }];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_items');
+  const item = list.aggs.items[0];
+  item.props.infoState = { m: 'f', v: 'STATE' };
+  item.props.type = { m: 'b', v: 'state' };
+  assert.deepEqual(errors(d), []);
+  // "+ Row" in the Data tab: a row that sets nothing
+  d.attributes[0].rows.push({});
+  d.attributes[0].rows.push({ TITLE: 'c', STATE: '' });
+  assert.deepEqual(errors(d), ['StandardListItem.infoState: 2 rows of t_items leave STATE empty - UI5 fails the view on an empty infoState; it takes None, Error, Warning, Success, Information']);
+  assert.equal(validate(d).find((i) => /infoState/.test(i.text)).node, item.id);
+  d.attributes[0].rows.length = 1;
+  d.attributes[1].value = '';
+  assert.match(errors(d)[0], /^StandardListItem\.type is bound to state, which is empty - UI5 fails the view on an empty type; it takes /);
+});
+
+test('a bound value is held to the property as UI5 does: each of these failed the view without a word', () => {
+  const d = createDesign();
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  const check = (prop, value, type, v) => {
+    d.attributes = [{ name: 't_i', type: 'table', fields: [{ name: 'T', type: 'string' }, { name: 'V', type }], rows: [{ T: 'a', V: v }] }, { name: 'v', type, value: v }];
+    bindListToTable(d, list.id, 'items', 't_i');
+    const item = list.aggs.items[0];
+    item.type = 'ObjectListItem';
+    delete item.props.description;
+    item.aggs.attributes = [];
+    item.props[prop] = value;
+    return errors(d).map((t) => t.replace(/ is not (one of|a CSS).*?( - UI5|$)/, ' ...$2'));
+  };
+  const V = { m: 'f', v: 'V' };
+  assert.deepEqual(check('numberState', V, 'string', 'Good'), ['ObjectListItem.numberState: 1 row of t_i sets V: "Good" ... - UI5 fails the view on it']);
+  assert.deepEqual(check('numberState', { m: 'b', v: 'v' }, 'string', 'Good'), ['ObjectListItem.numberState is bound to v: "Good" ... - UI5 fails the view on it']);
+  assert.deepEqual(check('numberState', V, 'int', '0'), ['ObjectListItem.numberState is enum, field V is int - UI5 fails the view on it']);
+  assert.deepEqual(check('selected', V, 'string', 'X'), ['ObjectListItem.selected is boolean, field V is string - UI5 fails the view on it']);
+  assert.deepEqual(check('icon', V, 'int', '1'), ['ObjectListItem.icon is icon, field V is int - UI5 fails the view on it']);
+  assert.deepEqual(check('number', V, 'int', '1'), []);
+  assert.deepEqual(check('numberState', V, 'string', 'Success'), []);
+  const text = page(d).aggs.content[0];
+  const bound = (prop, type, value) => {
+    d.attributes[1] = { name: 'v', type, value };
+    text.props = { [prop]: { m: 'b', v: 'v' } };
+    return validate(d).filter((i) => i.node === text.id).map((i) => i.level);
+  };
+  assert.deepEqual(bound('width', 'string', '10'), ['error']);
+  assert.deepEqual(bound('width', 'string', ''), []);
+  assert.deepEqual(bound('maxLines', 'decimal', '2.5'), ['error']);
+  assert.deepEqual(bound('maxLines', 'decimal', '2'), ['warning']);
+  // a list of keys: a text bound to it is one key, and an array the user
+  // selects never gets into it - so no fix offers that binding
+  text.type = 'MultiComboBox';
+  text.props = {};
+  assert.equal(validate(d).find((i) => i.node === text.id).fix, undefined);
+  assert.deepEqual(bound('selectedKeys', 'string', 'A,B'), ['warning']);
+});
+
+test('the children of a tree without the field are no empty values: UI5 takes its default', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 't_n', type: 'table', fields: [{ name: 'T', type: 'string' }, { name: 'S', type: 'string' }, { name: 'NODES', type: 'table', fields: [{ name: 'T', type: 'string' }] }], rows: [{ T: 'a', S: 'Active', NODES: [{ T: 'b' }] }] }];
+  const tree = createNode('Tree');
+  insertNode(d, tree, page(d).id);
+  bindListToTable(d, tree.id, 'items', 't_n');
+  tree.aggs.items[0].props.type = { m: 'f', v: 'S' };
+  assert.deepEqual(errors(d), []);
+  d.attributes[0].fields[2].fields.push({ name: 'S', type: 'string' });
+  assert.match(errors(d)[0], /1 row of t_n leaves S empty/);
+});
+
+test('a stored design with rows of another shape is put right, not left to throw', async () => {
+  const { normalizeDesign, previewModel, createDesign } = await import('../src/model.js');
+  const d = createDesign();
+  d.attributes = [
+    { name: 't_rows', type: 'table', fields: [{ name: 'NAME', type: 'string' }, { name: 'KIDS', type: 'table', fields: [{ name: 'X', type: 'string' }] }], rows: [{ NAME: { a: 1 }, KIDS: 'none' }, { NAME: 'b', KIDS: [{ X: '1', }, null, 'x'] }, 'row', { NAME: 'c' }] },
+    { name: 'title', type: 'string', value: { no: 'text' } },
+  ];
+  normalizeDesign(d);
+  assert.deepEqual(d.attributes[0].rows, [{ NAME: '', KIDS: [] }, { NAME: 'b', KIDS: [{ X: '1' }] }, { NAME: 'c', KIDS: [] }]);
+  assert.equal(d.attributes[1].value, '');
+  assert.deepEqual(previewModel(d).T_ROWS[1].KIDS, [{ X: '1' }]);
+});
+
+test('a decimal on the canvas is the number the class holds: rounded on its digits, half away from zero', async () => {
+  const { previewModel, createDesign, checkAttributeName } = await import('../src/model.js');
+  const d = createDesign();
+  const values = { '1.005': 1.01, '-1.005': -1.01, '2.675': 2.68, '-0.125': -0.13, '0.125': 0.13, '1.004': 1, '12.5': 12.5, '7': 7, '.125': 0.13, '1e2': 100, '-0.001': 0, '': 0, abc: 0 };
+  d.attributes = Object.keys(values).map((value, i) => ({ name: `dec${i}`, type: 'decimal', value }));
+  const model = previewModel(d);
+  assert.deepEqual(Object.keys(values).map((v, i) => [v, model[`DEC${i}`]]), Object.entries(values));
+  assert.ok(Object.is(model.DEC10, 0), 'no -0');
+  // more than 15 significant digits: abap2UI5 sends the text, which a
+  // number property does not take
+  d.attributes = ['99999999999999.99', '99999999999999.50', '-123456789012345678.5', '1e21'].map((value, i) => ({ name: `dec${i}`, type: 'decimal', value }));
+  assert.deepEqual(Object.values(previewModel(d)), ['99999999999999.99', 99999999999999.5, '-123456789012345678.50', 1e21]);
+  const slider = createNode('Slider');
+  slider.props.value = { m: 'b', v: 'dec0' };
+  d.root.aggs.content = [slider];
+  assert.match(errors(d)[0], /^Slider\.value is float, dec0 is decimal, and a decimal of more than 15 digits/);
+  // the constants the class compares a flag with are not names for an attribute
+  assert.match(checkAttributeName('abap_true'), /taken/);
+  assert.match(checkAttributeName('abap_false'), /taken/);
+});
+
+test('pasted rows: a quoted cell keeps its line break and its separator, whatever separates the cells', async () => {
+  const { parseSampleRows } = await import('../src/model.js');
+  const fields = [{ name: 'NAME', type: 'string' }, { name: 'QTY', type: 'int' }];
+  assert.deepEqual(parseSampleRows('NAME\tQTY\n"line1\nline2"\t1\nplain\t2\n', fields, true).rows, [{ NAME: 'line1\nline2', QTY: '1' }, { NAME: 'plain', QTY: '2' }]);
+  assert.deepEqual(parseSampleRows('NAME\tQTY\n"say ""hi"""\t1', fields, true).rows, [{ NAME: 'say "hi"', QTY: '1' }]);
+  assert.deepEqual(parseSampleRows('NAME;QTY\r\n"a;b\r\nc";1\r\n\r\nd;2', fields, true).rows, [{ NAME: 'a;b\nc', QTY: '1' }, { NAME: 'd', QTY: '2' }]);
+  // a quote nothing closes is a character: the rows after it stay rows
+  assert.deepEqual(parseSampleRows('"open\t1\nnext\t2', fields, false).rows, [{ NAME: '"open', QTY: '1' }, { NAME: 'next', QTY: '2' }]);
+  // and a quote inside a cell never opens one
+  assert.deepEqual(parseSampleRows('5" nail,3', fields, false).rows, [{ NAME: '5" nail', QTY: '3' }]);
+});
+
+test('a name the view cannot write is no name of a design', () => {
+  const d = normalizeDesign({
+    version: 1, className: { a: 1 }, description: ['x'], namespaces: { 'a b': 'x.y', ok: 'my.lib', bad: 7 },
+    root: { aggs: { content: [{
+      type: 'Button', id: 'n1',
+      props: { text: 'Save', id: 'mine', 'a b': 'x', 'x" onload="y': 'z', 'ok:data': '1' },
+      events: { press: 'SAVE', 'pr ess': 'B' },
+      aggs: { 'de pendents': [{ type: 'Text' }] },
+    }] } },
+  });
+  assert.equal(d.className, 'ZCL_MY_APP');
+  assert.equal(d.description, '');
+  assert.deepEqual(d.namespaces, { ok: 'my.lib' });
+  const [n] = d.root.aggs.content;
+  assert.deepEqual(Object.keys(n.props), ['text', 'ok:data']);
+  assert.deepEqual(n.events, { press: 'SAVE' });
+  assert.deepEqual(n.aggs, {});
+  // one id per control in the canvas's view
+  assert.equal(toXml(d, { preview: true }).match(/<Button[^>]*>/)[0].match(/ id="/g).length, 1);
+  for (const type of ['But ton', 'Button onload="x"', 'a:b:c', '1Button', '']) {
+    assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type }] } } }), /not a designer file/, type);
+  }
+});
+
+test('the canvas\'s view stays XML whatever an event or a text says', () => {
+  const d = normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 'Button', props: { text: 'a\uFFFEb\uFFFFc\uD83Dd\u{1F600}' }, events: { press: 'A\' x="<' } }] } } });
+  const xml = toXml(d, { preview: true });
+  assert.match(xml, /text="abcd\u{1F600}"/u);
+  assert.match(xml, /press="\.onEvent\('A\\' x=&quot;&lt;'\)"/);
 });

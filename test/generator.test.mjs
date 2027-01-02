@@ -179,6 +179,27 @@ test('a long text is split so no line passes 255 characters', () => {
   }
 });
 
+// 7.02 compiles no statement of some hundred && operands, and a text takes
+// two for every line break there
+test('a text of many lines is set in several statements, and read back as the text it was', async () => {
+  const { fromClass, generateClassSource } = await import('../src/clas.js');
+  const { previewModel } = await import('../src/model.js');
+  const lines = Array.from({ length: 150 }, (_, i) => `line ${i + 1}`).join('\n');
+  for (const [release, text] of [['', 'several words '.repeat(1500)], ['702', lines], ['702', `${lines}\n`.repeat(3)]]) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 'note', type: 'string', value: text }];
+    if (release) d.attributes.push({ name: 't_notes', type: 'table', fields: [{ name: 'BODY', type: 'string' }, { name: 'N', type: 'int' }], rows: [{ BODY: text, N: '1' }, { BODY: 'short', N: '2' }] });
+    const src = generateClass(d);
+    const init = src.slice(src.indexOf('METHOD model_init.')).replace(/`(?:[^`]|``)*`/g, '``');
+    for (const st of init.split('.\n')) assert.ok(st.split('&&').length <= 80, `${st.split('&&').length} operands`);
+    assert.match(src, /^ {4}note = note$/m);
+    const back = fromClass(src, createDesign());
+    assert.deepEqual(previewModel(back), previewModel(d));
+    assert.equal(generateClassSource(back), src);
+  }
+});
+
 test('a wide row of a table with a nested table is split field by field, as any other wide row', () => {
   const long = 'x'.repeat(100);
   for (const release of ['', '702']) {
@@ -193,6 +214,18 @@ test('a wide row of a table with a nested table is split field by field, as any 
     assert.deepEqual(src.split('\n').filter((l) => l.length > 255), [], release || '740');
     if (!release) assert.match(src, /\( aaaa = `x+`\n\s+bbbb = `x+`\n\s+cccc = `x+` \)\n/, 'one field per line');
   }
+});
+
+test('a row that sets nothing is ( ), next to a table field and inside one', () => {
+  const d = createDesign();
+  d.attributes = [{
+    name: 'items', type: 'table',
+    fields: [{ name: 'A', type: 'string' }, { name: 'KIDS', type: 'table', fields: [{ name: 'K', type: 'string' }, { name: 'SUB', type: 'table', fields: [{ name: 'S', type: 'int' }] }] }],
+    rows: [{ KIDS: [{ SUB: [{ S: '1' }, { S: '' }] }, {}] }, {}],
+  }];
+  const src = generateClass(d);
+  assert.ok(!src.includes('(  )'), src);
+  assert.match(src, /\n {12}\( \) \) \)\n {8}\( \) \)\.\n/);
 });
 
 test('the zip is a zip', () => {
@@ -290,4 +323,120 @@ test('a control character is written by neither the class nor the canvas - abap2
     assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(generateClass(d)));
     assert.deepEqual(previewModel(d), { S: 'ab' });
   }
+});
+
+test('half a surrogate pair and U+FFFE are written by neither the class nor the model - a file cannot hold the one, XML not the other', async () => {
+  const { previewModel } = await import('../src/model.js');
+  for (const release of ['', '702']) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 's', type: 'string', value: 'a\uD83Db\u{1F600}\uFFFE' }];
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: 'c\uDE00\nd\u{1F600}' };
+    insertNode(d, t, d.root.aggs.content[0].id);
+    const src = generateClass(d);
+    // what the file holds is what was generated
+    assert.equal(new TextDecoder().decode(new TextEncoder().encode(src)), src);
+    assert.ok(!src.includes('\uFFFE'));
+    assert.ok(src.includes('ab\u{1F600}'));
+    assert.deepEqual(previewModel(d), { S: 'ab\u{1F600}' });
+    assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)));
+  }
+});
+
+test('7.02: a text that is one line break or one tab is a string, not the constant alone', () => {
+  for (const [ch, constant] of [['\n', 'newline'], ['\r\n', 'cr_lf'], ['\t', 'horizontal_tab']]) {
+    const d = createDesign();
+    d.release = '702';
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: ch };
+    insertNode(d, t, d.root.aggs.content[0].id);
+    const src = generateClass(d);
+    // `v` is a string: the constant, a c, alone is not compatible with it
+    assert.ok(!new RegExp(`v = cl_abap_char_utilities=>${constant}\\b`).test(src), src);
+    assert.match(src, new RegExp(`v = \`\`\\n\\s+&& cl_abap_char_utilities=>${constant} \\)`));
+    // the 7.40 class writes the template, as ever
+    delete d.release;
+    assert.match(generateClass(d), /\)->a\( n = `text` v = \|\\[nrt]/);
+  }
+});
+
+test('a text deep in the view is cut to what its line has room for, and read back as the text it was', async () => {
+  const { fromClass, problems } = await import('../src/clas.js');
+  const deep = (depth, text, release) => {
+    const d = createDesign();
+    if (release) d.release = release;
+    let parent = d.root.aggs.content[0];
+    for (let i = 0; i < depth; i++) {
+      const box = createNode('VBox');
+      insertNode(d, box, parent.id);
+      parent = box;
+    }
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: text };
+    insertNode(d, t, parent.id);
+    return d;
+  };
+  const longest = (src) => Math.max(...src.split('\n').map((l) => l.length));
+  // the Text at the bottom: the last one of the view
+  const textOf = (d) => { let last; walk(d.root, (n) => { if (n.type === 'Text') last = n; return true; }); return last.props.text.v; };
+  for (const release of ['', '702']) {
+    for (const [depth, text] of [[26, 'y'.repeat(130)], [30, 'several words of a text, with `quotes` and {braces}, '.repeat(6)], [45, 'y'.repeat(40)], [49, 'a b c d e f g h i j k l m n o p q r s t u v w x y z'], [40, 'line one\nline two\tand a tab in a text that is long enough to pass the line']]) {
+      const d = deep(depth, text, release);
+      const src = generateClass(d);
+      assert.ok(longest(src) <= 255, `${depth} deep, ${text.length} characters: ${longest(src)}`);
+      assert.deepEqual(problems(d).filter((i) => i.level === 'error'), []);
+      assert.equal(textOf(fromClass(src, createDesign())), text, `${depth} deep: the text survives its pieces`);
+    }
+  }
+  // where no cut helps - a piece would be shorter than the chain writer
+  // cuts one, or the call itself no longer fits - the line is a problem
+  // the list names, with the control it is the line of
+  for (const [depth, text] of [[52, 'a b c d e f g h i j k l m n o p q r s t u v w x y z'], [61, 'x']]) {
+    const long = deep(depth, text);
+    assert.ok(longest(generateClass(long)) > 255);
+    assert.match(problems(long).filter((i) => i.level === 'error')[0].text, /^Line \d+ of the class has \d+ characters, ABAP takes 255/);
+  }
+  const d = deep(61, 'x');
+  assert.ok(longest(generateClass(d)) > 255);
+  const found = problems(d).filter((i) => i.level === 'error');
+  assert.ok(found.length > 0);
+  assert.match(found[0].text, /^Line \d+ of the class has \d+ characters, ABAP takes 255 - its control sits too deep in the view/);
+  assert.ok(found[0].node);
+  assert.deepEqual(validate(d).filter((i) => i.level === 'error'), [], 'validate( ) alone does not see it');
+});
+
+// An attribute the view names only inside an expression is data the app has
+// to send too: the class binds it there, or the model arrives without it
+for (const release of ['750', '702']) {
+  test(`an expression binds every attribute it names (${release})`, () => {
+    const d = createDesign();
+    d.release = release;
+    d.attributes = [{ name: 'count', type: 'int', value: '5' }, { name: 'name', type: 'string', value: 'Ada' }];
+    const text = createNode('Text');
+    insertNode(d, text, d.root.aggs.content[0].id);
+    text.props.text = { m: 'x', v: "{= ${/COUNT} > 1 ? ${/NAME} + ${/OTHER} : ${/COUNTER} }" };
+    const src = generateClass(d);
+    assert.equal(src.match(/client->_bind_path\( count \)/g).length, 1, src);
+    assert.equal(src.match(/client->_bind_path\( name \)/g).length, 1, src);
+    // a path that names no attribute - and one that only starts like one - stays text
+    assert.ok(src.includes('${/OTHER} : ${/COUNTER} }`'), src);
+    assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)), 'and the view is the one the designer shows');
+  });
+}
+
+test('the description is one line of valid XML, cut between characters', () => {
+  const xmlOf = (description) => {
+    const d = createDesign();
+    d.className = 'ZCL_X';
+    d.description = description;
+    const files = abapGitFiles(d);
+    return [files['src/zcl_x.clas.xml'].match(/<DESCRIPT>([^]*?)<\/DESCRIPT>/)[1], files['src/package.devc.xml'].match(/<CTEXT>([^]*?)<\/CTEXT>/)[1]];
+  };
+  assert.deepEqual(xmlOf('Orders\r\nto\u0001 process\uFFFF'), ['Orders to process', 'Orders to process']);
+  // the 60th place is the first half of a pair
+  const cut = 'x'.repeat(59);
+  assert.deepEqual(xmlOf(`${cut}\u{1F600}y`), [cut, cut]);
+  // nothing left to say: the class name
+  assert.deepEqual(xmlOf(' \n\u0002'), ['ZCL_X', 'ZCL_X']);
 });

@@ -36,14 +36,19 @@ export function startServer(port = 0) {
       let base = ROOT;
       let rel = decodeURIComponent(url.pathname);
       const m = /^\/ui5\/([\w.-]+)\/resources(\/.*)$/.exec(rel);
-      if (m && trees[m[1]]) {
-        base = trees[m[1]];
+      // the name as localTrees( ) keeps it, in lower case
+      const tree = m && trees[m[1].toLowerCase()];
+      if (tree) {
+        base = tree;
         rel = m[2];
       }
       let file = normalize(join(base, rel));
       // inside the folder, not one whose name merely starts the same
       // (/repo-backup next to /repo): the separator is part of the test
       if (file !== base && !file.startsWith(base.endsWith(sep) ? base : base + sep)) throw Object.assign(new Error('outside'), { code: 'ENOENT' });
+      // nothing of a dot folder or dot file (.git, .env): every answer is
+      // readable from any page the browser has open (the header below)
+      if (file.slice(base.length).split(sep).some((part) => part.startsWith('.'))) throw Object.assign(new Error('hidden'), { code: 'ENOENT' });
       if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
       const body = await readFile(file);
       // the canvas is a sandboxed frame (an opaque origin): what UI5 reads

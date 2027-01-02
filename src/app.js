@@ -10,10 +10,10 @@
 // module, which renders the panels (src/ui/*.js).
 import { validate, checkClassName, normalizeDesign } from './model.js';
 import { generateClass, fileName } from './abap.js';
-import { generateClassSource } from './clas.js';
+import { generateClassSource, problems } from './clas.js';
 import { toXml } from './xml.js';
-import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
-import { $, toast, toastError, download } from './ui/dom.js';
+import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, freshDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
+import { $, toast, toastError, download, press } from './ui/dom.js';
 import { renderInsert, renderInsertTarget, onInsertKey } from './ui/insert.js';
 import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/layers.js';
 import { renderInspector } from './ui/inspector.js';
@@ -51,12 +51,48 @@ function wireMenu(button, menu) {
     menu.hidden = !open;
     button.setAttribute('aria-expanded', String(open));
   });
+  // the button has the focus before the entry runs: a dialog it opens gives
+  // the focus back to where it was, and the entry is hidden by then
+  menu.addEventListener('click', () => { if (!onPhone()) button.focus(); }, true);
   menu.addEventListener('click', close);
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) close(); });
-  // Escape closes the menu and gives the focus back to its button
-  const onEscape = (e) => { if (!onPhone() && e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); button.focus(); } };
-  menu.addEventListener('keydown', onEscape);
-  button.addEventListener('keydown', onEscape);
+  // the focus went elsewhere (Tab, a field): the menu does not stay open
+  // behind it - nor when the canvas took the click, which no listener here
+  // hears (the window's blur in Try, a selection in Edit)
+  for (const el of [menu, button]) {
+    el.addEventListener('focusout', (e) => { const to = e.relatedTarget; if (to && to !== button && !menu.contains(to)) close(); });
+  }
+  window.addEventListener('blur', close);
+  on('select', close);
+  // Escape closes the menu and gives the focus back to its button - also
+  // when a click on a disabled entry lost the focus, and is no Escape of
+  // the selection then
+  document.addEventListener('keydown', (e) => {
+    if (onPhone() || e.key !== 'Escape' || menu.hidden || document.querySelector('dialog[open]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+    button.focus();
+  }, true);
+  // the arrow keys walk the entries, as in every menu; Down on the button
+  // opens it
+  const walk = (e) => {
+    if (onPhone() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    if (menu.hidden) {
+      if (e.key !== 'ArrowDown') return;
+      button.click();
+    }
+    const list = [...menu.querySelectorAll('button:not(:disabled), a[href]')].filter((x) => x.offsetParent);
+    if (!list.length) return;
+    const i = list.indexOf(document.activeElement);
+    const next = { ArrowDown: i + 1, ArrowUp: i < 0 ? list.length - 1 : i - 1, Home: 0, End: list.length - 1 }[e.key];
+    e.preventDefault();
+    e.stopPropagation();
+    list[(next + list.length) % list.length].focus();
+  };
+  menu.addEventListener('keydown', walk);
+  button.addEventListener('keydown', walk);
 }
 
 
@@ -116,12 +152,13 @@ function renderAll(opts = {}) {
   // the cost of every keystroke otherwise
   if (state.panel === 'layers') renderLayers();
   // keep the input being typed into: re-rendering its panel would drop it
-  if (!opts.keepFocus || !$('#inspector').contains(document.activeElement)) renderInspector();
+  if (!opts.keepFocus || !$('#inspector').contains(document.activeElement)) renderProperties();
   if (state.panel === 'data' && (!opts.keepFocus || !$('#dataPanel').contains(document.activeElement))) renderData();
   renderIssues();
   renderCrumbs();
   renderInsertTarget();
-  if (state.view !== 'canvas') renderCode();
+  // (on a phone the Code pane shows it whatever the view is)
+  if (state.view !== 'canvas' || $('#workspace').dataset.pane === 'code') renderCode();
   sendPreview();
   reflectMode();
 }
@@ -151,6 +188,19 @@ function reflectMode() {
 }
 
 
+// The properties of another control have other fields: where the focus was in
+// one that is gone, it stays in the panel - on the panel itself, so Tab goes
+// to its first field and the keys still act on the selection - and is not
+// back at the top of the page, a dozen tabs away
+function renderProperties() {
+  const box = $('#inspector');
+  const had = box.contains(document.activeElement);
+  renderInspector();
+  if (!had || box.contains(document.activeElement)) return;
+  box.tabIndex = -1;
+  box.focus({ preventScroll: true });
+}
+
 // the tab of the drawer that just opened shows the design as it is now
 function renderPanel() {
   if (state.panel === 'layers') renderLayers();
@@ -161,6 +211,8 @@ function renderPanel() {
 // the tabs of the drawer: arrow keys go from tab to tab, Home and End to
 // the first and the last, as a tablist does
 function onRailKey(e) {
+  // Ctrl, Alt and Meta with an arrow are the editor's (move, parent)
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const tabs = [...document.querySelectorAll('.rail-btn')];
   const i = tabs.indexOf(document.activeElement);
   if (i < 0) return;
@@ -228,14 +280,19 @@ function wire() {
   for (const b of document.querySelectorAll('[data-mode]')) {
     b.onclick = () => {
       state.mode = b.dataset.mode;
-      for (const x of document.querySelectorAll('[data-mode]')) x.classList.toggle('active', x === b);
+      press('[data-mode]', (x) => x === b);
       postPreview({ type: 'mode', mode: state.mode });
       renderEventLog();
       reflectMode();
       if (state.panel === 'layers') renderLayers();
     };
   }
-  // a click on a line of the class selects the control it writes
+  // a click on a line of the class selects the control it writes; Shift adds
+  // it to the selection, instead of the browser's text from the last click
+  // to here - text that is selected already still grows
+  $('#code').addEventListener('mousedown', (e) => {
+    if (e.shiftKey && e.target.closest('.ln[data-node]') && !getSelection().toString()) e.preventDefault();
+  });
   $('#code').addEventListener('click', (e) => {
     const ln = e.target.closest('.ln[data-node]');
     if (ln && !getSelection().toString()) select(ln.dataset.node, { fromCode: true, extend: e.ctrlKey || e.metaKey || e.shiftKey });
@@ -246,7 +303,7 @@ function wire() {
   const setDevice = (w) => {
     state.prefs.device = w;
     layoutCanvas();
-    for (const b of document.querySelectorAll('[data-device]')) b.classList.toggle('active', b.dataset.device === w);
+    press('[data-device]', (b) => b.dataset.device === w);
   };
   setDevice(state.prefs.device);
   wireCanvasLayout();
@@ -343,14 +400,17 @@ function wire() {
 
 on('change', scheduleRender);
 // two tabs of the editor share one browser store: the last edit wins
-onOtherTab((json) => toast('Another tab of the editor saved its design over this one - your next edit here wins', {
+onOtherTab((json) => toast('Another tab of the editor saved its design over this one - your next edit here wins, theirs goes to Recent', {
   label: 'Load theirs',
-  run: () => { try { replaceDesign(normalizeDesign(JSON.parse(json))); } catch { /* not a design */ } },
+  run: () => { leaveTry(); try { replaceDesign(normalizeDesign(JSON.parse(json))); } catch { /* not a design */ } },
 }));
 on('panel', renderPanel);
+// Try changes no design: what replaces it on the user's word - a link they
+// opened, a template they ask for - goes back to Edit first
+const leaveTry = () => { if (tryMode()) $('[data-mode="design"]').click(); };
 on('select', (opts) => {
   if (state.panel === 'layers') renderLayers();
-  renderInspector();
+  renderProperties();
   renderCrumbs();
   renderInsertTarget();
   highlightCode(!opts.fromCode);
@@ -363,8 +423,24 @@ state.selected = state.design.root.aggs.content && state.design.root.aggs.conten
 wire();
 setView(state.view);
 renderInsert();
-renderAll();
+// The stored design is rendered at every start. One that normalizeDesign( )
+// took and a panel still cannot render would end the start here, each time,
+// with no way back but clearing the browser's store: the editor starts with
+// the form instead and says so. The stored one stays until the first edit.
+let unreadable = null;
+try {
+  renderAll();
+} catch (err) {
+  unreadable = err;
+  state.design = freshDesign();
+  state.selected = state.design.root.aggs.content[0].id;
+  renderAll();
+}
 loadPreview();
+if (unreadable) toastError(`The design stored in this browser cannot be shown (${unreadable.message}) - the editor started with a new one.`);
+
+// asked before the address is read below, which cleans it
+const fromLink = location.hash.startsWith('#d=') || location.hash.startsWith('#playground=') || new URLSearchParams(location.search).has('src') || new URLSearchParams(location.search).has('class');
 
 // a class to open: ?src=<raw GitHub URL> (the playground's parameter) or
 // ?class=<name>&repo=<owner/repo>[&ref=<branch>][&path=<folder>]
@@ -377,7 +453,7 @@ if (state.refusedPlayground) toast(`The link named a playground on another host 
 function openLinkedDesign() {
   if (!location.hash.startsWith('#d=')) return;
   designFromLink(location.hash).then((d) => {
-    if (d) { replaceDesign(d); toast(`Opened ${d.className} from the link`); }
+    if (d) { leaveTry(); replaceDesign(d); toast(`Opened ${d.className} from the link`); }
   }).catch((err) => toastError(err.message))
     .finally(() => history.replaceState(null, '', location.pathname + location.search));
 }
@@ -386,15 +462,14 @@ window.addEventListener('hashchange', openLinkedDesign);
 
 // a class the playground handed over: #playground=<its share fragment>
 openClassFromPlayground();
-window.addEventListener('hashchange', openClassFromPlayground);
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#playground=')) leaveTry(); openClassFromPlayground(); });
 
 // the first visit's hint strip - not over a design a link or a class brought
-const fromLink = location.hash.startsWith('#d=') || location.hash.startsWith('#playground=') || new URLSearchParams(location.search).has('src') || new URLSearchParams(location.search).has('class');
 if (!fromLink) {
   showFirstSteps({
     controls: () => { showPanel('insert'); if (onPhone()) showPane('drawer'); const list = $('#insertList'); list.classList.add('is-pointed'); setTimeout(() => list.classList.remove('is-pointed'), 1600); $('#insertSearch').focus(); },
     tryView: () => { if (onPhone()) showPane('canvas'); $('[data-mode="interact"]').click(); },
-    template: newDialog,
+    template: () => { leaveTry(); newDialog(); },
     exportMenu: () => { $('#btnExport').click(); },
   });
 }
@@ -402,4 +477,4 @@ if (!fromLink) {
 window.addEventListener('hashchange', () => closeFirstSteps(false));
 
 // for the browser tests and the curious: the state and the generators
-window.designer = { state, generateClass, generateClassSource, toXml, validate, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl, undo, redo };
+window.designer = { state, generateClass, generateClassSource, toXml, validate, problems, select, commit, handleDrop, openPalette, copySelection, pasteSelection, addControlByName, addControl, undo, redo };

@@ -2,14 +2,14 @@
 // at the selection or at a drop, moving by drop, and the clipboard.
 import {
   createNode, clone, walk, findNode, newId, aggAccepts, insertNode, dropTarget, removeNode, moveNode, bindableAggs, bindListToTable,
-  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces,
+  isAncestor, attrTypeFor, checkAttributeName, moveNodes, nodeNamespaces, adoptNamespaces, copyKeptAbap, normalizeNode, checkStatic, typeName,
 } from '../model.js';
 import { splitType, getControl } from '../catalog.js';
 import { PATTERNS } from '../patterns.js';
 import { state, commit, ancestors, selectedIds, selectMany, savePrefs } from './store.js';
 import { toast, displayType } from './dom.js';
 import { editsSelection } from './actions.js';
-import { describeControl } from './preview.js';
+import { describeControl, propertyDefaults } from './preview.js';
 import { renderInsert } from './insert.js';
 
 // the controls inserted last, first in the Controls panel
@@ -63,7 +63,8 @@ export function newTableAttribute(d, tree = false) {
   const base = tree ? 't_nodes' : 't_items';
   let i = 1;
   let name = base;
-  while (d.attributes.some((a) => a.name === name)) name = `${base}${++i}`;
+  // free is a name whose row type is free, too: items and t_items share one
+  while (d.attributes.some((a) => a.name === name || (a.type === 'table' && typeName(a) === typeName({ name })))) name = `${base}${++i}`;
   d.attributes.push(tree
     ? {
       name, type: 'table',
@@ -97,13 +98,13 @@ export function insertPattern(id, onId, place) {
       return undefined;
     }
     let index = t.index;
-    let first = null;
     for (const n of nodes) {
       insertNode(d, n, t.parentId, t.agg, index);
       if (index != null) index += 1;
-      first = first || n.id;
     }
-    return first;
+    // the last one: what is inserted next goes after all of them, not
+    // between a label and its field
+    return nodes[nodes.length - 1].id;
   });
 }
 
@@ -155,7 +156,8 @@ export function handleDrop(data, onId, place, zone) {
     // several selected controls dragged together
     const ids = what.split(',');
     commit((d) => {
-      const first = findNode(d.root, ids[0]);
+      // the place is that of a control that moves, not of one inside it
+      const first = findNode(d.root, ids.find((id) => !ids.some((o) => o !== id && isAncestor(d.root, o, id))));
       if (!first) return undefined;
       const t = place || dropTarget(d, onId, first.node.type);
       const r = t && moveNodes(d, ids, t.parentId, t.agg, t.index);
@@ -168,8 +170,7 @@ export function handleDrop(data, onId, place, zone) {
       const hit = findNode(d.root, what);
       if (!hit) return undefined;
       const t = place || dropTarget(d, onId, hit.node.type);
-      if (!t) return undefined;
-      const r = moveNode(d, what, t.parentId, t.agg, t.index);
+      const r = t && moveNode(d, what, t.parentId, t.agg, t.index);
       if (!r) toast('It cannot go there');
       return r || undefined;
     });
@@ -182,13 +183,21 @@ export function handleDrop(data, onId, place, zone) {
 // to it; returns the name
 export function newAttributeFor(d, nodeId, p, def) {
   const n = findNode(d.root, nodeId).node;
-  const base = `${splitType(n.type).name}_${p}`.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 26);
+  // (an imported control may be named _Inner: no number makes that a name)
+  const base = `${splitType(n.type).name}_${p}`.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '').slice(0, 26) || 'attr';
   let name = base;
   let i = 1;
   while (d.attributes.some((a) => a.name === name) || checkAttributeName(name)) name = `${base}${++i}`;
   const cur = n.props[p];
   const type = attrTypeFor(def);
-  d.attributes.push({ name, type, value: cur && cur.m === 's' ? (type === 'bool' ? cur.v === 'true' : cur.v) : type === 'bool' ? false : '' });
+  let value = type === 'bool' ? false : '';
+  if (cur && cur.m === 's') value = type === 'bool' ? String(cur.v) === 'true' : cur.v;
+  // UI5 fails the view on an empty enumeration: its default, or a value it has
+  else if (def && def.type === 'enum' && def.values) {
+    const dflt = (propertyDefaults(n.type) || {})[p];
+    value = def.values.includes(dflt) ? dflt : def.values[0];
+  }
+  d.attributes.push({ name, type, value });
   n.props[p] = { m: 'b', v: name };
   return name;
 }
@@ -198,6 +207,12 @@ export function newAttributeFor(d, nodeId, p, def) {
 // knows them - the system clipboard carries them between designs and tabs,
 // the editor's own copy covers a browser that refuses to read the clipboard
 const CLIP_MARK = 'abap2ui5-designer:node';
+// The ABAP an opened class keeps on the copied controls (design.abap.raw),
+// for a paste of this very copy into that very class: it stays in this
+// editor and never goes to the system clipboard - text pasted from
+// elsewhere brings no ABAP into a class, and ABAP of one class (its
+// variables, its attributes) none into another
+let clipKept = null;
 
 export function copySelection(cut) {
   // a cut edits the selection: not in Try (src/ui/actions.js)
@@ -216,6 +231,13 @@ export function copySelection(cut) {
   const namespaces = nodeNamespaces(state.design, nodes);
   const text = JSON.stringify(nodes.length === 1 ? { [CLIP_MARK]: 1, node: nodes[0], namespaces } : { [CLIP_MARK]: 1, nodes, namespaces });
   state.clipboard = text;
+  const raw = state.design.abap && state.design.abap.raw;
+  clipKept = null;
+  if (raw) {
+    const kept = {};
+    for (const n of nodes) walk(n, (x) => { if (raw[x.id]) kept[x.id] = clone(raw[x.id]); return true; });
+    if (Object.keys(kept).length) clipKept = { text, raw: kept, source: state.design.abap.source };
+  }
   try { navigator.clipboard.writeText(text).catch(() => {}); } catch { /* no clipboard */ }
   if (cut) {
     commit((d) => {
@@ -247,13 +269,18 @@ function pasteNodes(onId, place, text = state.clipboard) {
     nodes = parsed && parsed[CLIP_MARK] ? parsed.nodes || (parsed.node ? [parsed.node] : null) : null;
     namespaces = parsed && parsed.namespaces && typeof parsed.namespaces === 'object' ? parsed.namespaces : null;
   } catch { nodes = null; }
+  // the clipboard is text from anywhere: nodes in the shape the editor
+  // relies on, or nothing
+  try { for (const node of nodes || []) normalizeNode(node); } catch { nodes = null; }
   if (!nodes || !nodes.length) { toast('Nothing to paste'); return; }
+  const newIds = new Map();
   const fresh = nodes.map((node) => {
     const f = clone(node);
-    walk(f, (n) => { n.id = newId(); return true; });
+    walk(f, (n) => { const was = n.id; n.id = newId(); newIds.set(was, n.id); return true; });
     return f;
   });
   const ids = [];
+  let left = false;
   commit((d) => {
     // the nodes under this design's prefixes - the namespaces only stay
     // when the paste does
@@ -273,8 +300,13 @@ function pasteNodes(onId, place, text = state.clipboard) {
       ids.push(insertNode(d, f, t.parentId, t.agg, index));
       if (index != null) index += 1;
     }
+    if (clipKept && clipKept.text === text) {
+      if (d.abap && d.abap.source === clipKept.source) copyKeptAbap(d, clipKept.raw, newIds);
+      else left = true;
+    }
     return ids[ids.length - 1];
   });
+  if (left && ids.length) toast('Pasted without the ABAP its class kept on it - that belongs to the class it was copied from');
   if (ids.length > 1 && findNode(state.design.root, ids[0])) selectMany(ids);
 }
 
@@ -290,7 +322,8 @@ export function copyProperties() {
   toast(`${Object.keys(props).length} propert${Object.keys(props).length === 1 ? 'y' : 'ies'} of ${displayType(hit.node.type)} copied`);
 }
 
-// onto every selected control, each property that control has
+// onto every selected control, each property that control has - and whose
+// value it takes: a Button's type is none of an Input's
 export function pasteProperties() {
   if (!editsSelection()) return;
   const clip = state.propClipboard;
@@ -304,6 +337,7 @@ export function pasteProperties() {
       const skip = bindableAggs(n);
       for (const [p, v] of Object.entries(clip.props)) {
         if (skip.includes(p) || (c && c.props && !c.props[p] && n.type !== clip.type)) continue;
+        if (n.type !== clip.type && v.m === 's' && checkStatic(c && c.props && c.props[p], v.v)) continue;
         n.props[p] = clone(v);
         set += 1;
       }

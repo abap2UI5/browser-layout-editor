@@ -1,10 +1,11 @@
 // The code pane: the class or the XML view, highlighted, each line linked
 // to the design node that writes it; and the layout / code switches.
 import { state, savePrefs } from './store.js';
-import { $, h, toast, dialog } from './dom.js';
+import { $, h, toast, dialog, press } from './dom.js';
 import { fileName } from '../abap.js';
 import { classSource } from '../clas.js';
 import { toXml } from '../xml.js';
+import { onPhone, showPane } from './phone.js';
 import { diffHunks } from '../diff.js';
 
 
@@ -12,10 +13,12 @@ const ABAP_KW = /\b(CLASS|DEFINITION|PUBLIC|PROTECTED|PRIVATE|SECTION|INTERFACES
 
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function highlightAbapLine(line) {
+// a comment at the end of a line too: its words are no keywords, and the
+// quote of a "don't" in it opens no text
+export function highlightAbapLine(line) {
   if (/^\s*"/.test(line) || /^\*/.test(line)) return `<span class="cmt">${esc(line)}</span>`;
-  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\|)/);
-  return parts.map((p, i) => (i % 2 ? `<span class="str">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
+  const parts = line.split(/(`(?:[^`]|``)*`|'[^']*'|\|(?:[^|\\]|\\.)*\||".*$)/);
+  return parts.map((p, i) => (i % 2 ? `<span class="${p[0] === '"' ? 'cmt' : 'str'}">${esc(p)}</span>` : esc(p).replace(ABAP_KW, '<span class="kw">$1</span>'))).join('');
 }
 
 // one pass: a second replace would find `="tag"` in the span the first
@@ -24,7 +27,18 @@ export function highlightXmlLine(line) {
   return esc(line).replace(/(&lt;\/?)([\w:.]+)|(="[^"]*")/g, (m, open, name, value) => (value ? `<span class="str">${value}</span>` : `${open}<span class="tag">${name}</span>`));
 }
 
+// the class of the design as it is now, written once per revision: the
+// problems and the code pane both read it after every edit
+let written = { rev: -1, design: null, map: null };
+export function writtenClass() {
+  const { rev, design } = state;
+  if (written.rev !== rev || written.design !== design) written = { rev, design, map: classSource(design) };
+  return written.map;
+}
+
 let codeCache = { key: null };
+// the lines in the pane, as they were written: null for the changes
+let shown = null;
 
 export function renderCode() {
   const d = state.design;
@@ -39,11 +53,12 @@ export function renderCode() {
   let lines;
   let nodeIds;
   if (state.code === 'diff') {
+    shown = null;
     renderDiff(pre, d);
     return;
   }
   if (state.code === 'abap') {
-    const map = classSource(d);
+    const map = writtenClass();
     lines = map.source.replace(/\n$/, '').split('\n');
     nodeIds = map.nodeIds;
     const origin = d.abap ? ' · imported class, the view regenerated' : '';
@@ -55,10 +70,20 @@ export function renderCode() {
     $('#codeInfo').textContent = 'what the class builds';
   }
   const hl = state.code === 'abap' ? highlightAbapLine : highlightXmlLine;
-  pre.innerHTML = lines.map((l, i) => {
+  const rows = lines.map((l, i) => {
     const n = nodeIds[i] && nodeIds[i] !== 'root' ? ` data-node="${nodeIds[i]}"` : '';
-    return `<span class="ln" data-n="${i + 1}"${n}>${hl(l) || ' '}</span>`;
-  }).join('');
+    return { text: l, attrs: `<span class="ln" data-n="${i + 1}"${n}>` };
+  });
+  const html = (r) => `${r.attrs}${hl(r.text) || '<br>'}</span>`;
+  // typing changes a line or two of a class of thousands: only the lines
+  // that differ are written anew while their number and the tab stay
+  const was = shown && shown.code === state.code && shown.rows.length === rows.length && pre.children.length === rows.length ? shown.rows : null;
+  const changed = was ? rows.flatMap((r, i) => (r.text === was[i].text && r.attrs === was[i].attrs ? [] : [i])) : null;
+  if (changed && changed.length < 100) {
+    const els = changed.map((i) => pre.children[i]);
+    changed.forEach((i, k) => { els[k].outerHTML = html(rows[i]); });
+  } else pre.innerHTML = rows.map(html).join('');
+  shown = { code: state.code, rows };
   highlightCode(false);
 }
 
@@ -81,7 +106,7 @@ function renderDiff(pre, d) {
   }
   pre.innerHTML = h.lines.map((l) => (l.op === '…'
     ? `<span class="ln skip">⋯ ${l.count} unchanged line${l.count === 1 ? '' : 's'}</span>`
-    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || ' '}</span>`)).join('');
+    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || '<br>'}</span>`)).join('');
 }
 
 // what the tab shows, as text: the class, the view, or the changes as a
@@ -111,7 +136,7 @@ export function highlightCode(scroll) {
 
 export function setCode(code) {
   state.code = code;
-  for (const b of document.querySelectorAll('[data-code]')) b.classList.toggle('active', b.dataset.code === code);
+  press('[data-code]', (b) => b.dataset.code === code);
   renderCode();
 }
 
@@ -119,7 +144,7 @@ export function setView(view) {
   state.view = view;
   state.prefs.view = view;
   savePrefs();
-  for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('active', b.dataset.view === view);
+  press('[data-view]', (b) => b.dataset.view === view);
   $('#stageBody').className = `stage-body view-${view}`;
   // the class is not built while it is hidden - it is now
   if (view !== 'canvas') renderCode();
@@ -146,7 +171,8 @@ export async function copyText(text, what) {
       return false;
     }
     setCode(what === 'XML' ? 'xml' : what === 'Changes' ? 'diff' : 'abap');
-    if (state.view === 'canvas') setView('split');
+    if (onPhone()) showPane('code');
+    else if (state.view === 'canvas') setView('split');
     const range = document.createRange();
     range.selectNodeContents($('#code'));
     const sel = getSelection();

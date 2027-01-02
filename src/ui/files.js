@@ -1,24 +1,30 @@
 // New, open, save, import and export: the dialogs and the files.
 import { STARTERS } from '../starters.js';
 import { fromXml, importReport } from '../xml.js';
-import { clone, walk, normalizeDesign, validate, checkAttributeName } from '../model.js';
+import { clone, walk, normalizeDesign, checkAttributeName } from '../model.js';
 import { copyText } from './code.js';
 import { fileName } from '../abap.js';
-import { fromClass, classReport, classFiles, generateClassSource, sourceUrl, repoClassUrl } from '../clas.js';
+import { fromClass, classReport, classFiles, generateClassSource, problems, sourceUrl, repoClassUrl } from '../clas.js';
 import { playgroundLink, vscodeLink, filesFromPlaygroundFragment, PLAYGROUND_URL } from '../handoff.js';
 import { TOOLS, WORDS, toolUrl } from '../family.js';
 import { withStoredRelease } from './release.js';
 import { zip } from '../zip.js';
-import { state, commit, replaceDesign, showPanel, recentDesigns, designToLink, libraryDesigns, saveToLibrary, removeFromLibrary } from './store.js';
+import { state, commit, replaceDesign, TRY_HINT, showPanel, recentDesigns, designToLink, libraryDesigns, saveToLibrary, removeFromLibrary } from './store.js';
 import { $, h, toast, toastError, download, dialog, choose } from './dom.js';
 import { addControlByName } from './edit.js';
+
+// the design replaced, or an error that says why not: Try changes none
+// (replaceDesign( ) in store.js), and no message may say that it did
+function replaceOrFail(d) {
+  if (!replaceDesign(d)) throw new Error(TRY_HINT);
+}
 
 export function newDialog() {
   dialog('Start from a template', h('div', {},
     h('p', { class: 'hint', text: 'The current design is replaced - Undo brings it back.' }),
     h('div', { class: 'starters' }, STARTERS.map((s) => h('button', {
       class: 'starter',
-      onclick: () => { replaceDesign(withStoredRelease(s.make())); $('#dlg').close(); toast(`New: ${s.title}`); },
+      onclick: () => { const done = replaceDesign(withStoredRelease(s.make()), { template: true }); $('#dlg').close(); toast(done ? `New: ${s.title}` : TRY_HINT); },
     }, h('b', { text: s.title }), h('span', { text: s.text }))))), [{ text: 'Cancel', action: () => true }]);
 }
 
@@ -28,7 +34,7 @@ export function newDialog() {
 export function recentDialog() {
   const when = (t) => new Date(t).toLocaleString();
   const open = (r, what) => {
-    try { replaceDesign(normalizeDesign(JSON.parse(r.json))); $('#dlg').close(); toast(`${what} ${r.className}`); } catch (err) { toastError(err.message); }
+    try { replaceOrFail(normalizeDesign(JSON.parse(r.json))); $('#dlg').close(); toast(`${what} ${r.className}`); } catch (err) { toastError(err.message); }
   };
   const render = () => {
     const saved = libraryDesigns();
@@ -51,7 +57,7 @@ export function recentDialog() {
           },
         }, '✕'))))
         : h('p', { class: 'hint', text: 'Nothing yet - Save as draft (File, or Ctrl+S) keeps the open design here under its class name.' }),
-      h('h3', { class: 'dlg-sub', text: 'Recent - replaced by New, Open, Import or a link' }),
+      h('h3', { class: 'dlg-sub', text: 'Recent - replaced by New, Open, Import, a link or another tab' }),
       recent.length
         ? h('div', { class: 'starters' }, recent.map((r) => card(r, 'Back to')))
         : h('p', { class: 'hint', text: 'Nothing yet - a design lands here when New, Open, Import or a shared link replaces it.' }));
@@ -61,8 +67,8 @@ export function recentDialog() {
 
 export function saveToBrowser() {
   try {
-    const had = saveToLibrary(state.design);
-    toast(`${state.design.className} ${had ? 'updated' : 'kept'} as a draft in this browser`, { label: `${WORDS.drafts}…`, run: recentDialog });
+    const was = saveToLibrary(state.design);
+    toast(`${state.design.className} ${was ? 'updated' : 'kept'} as a draft in this browser${was === 'replaced' ? ' - the draft it replaces is under Recent' : ''}`, { label: `${WORDS.drafts}…`, run: recentDialog });
   } catch (err) {
     toastError(`Not kept as a draft: ${err.message}`);
   }
@@ -127,7 +133,7 @@ function importXmlText(text, before) {
   if (!text.trim()) throw new Error('Nothing to import');
   const d = fromXml(text, clone(state.design));
   if (before) before();
-  replaceDesign(d);
+  replaceOrFail(d);
   const r = importReport();
   const lines = [];
   if (r.handlers.length) lines.push(`${r.handlers.length} event handler(s) dropped - abap2UI5 events are names: ${[...new Set(r.handlers)].slice(0, 6).join(', ')}${r.handlers.length > 6 ? ', …' : ''}`);
@@ -217,6 +223,7 @@ export function openClassFromUrl(params) {
   } catch (err) {
     toast(err.message);
   }
+  if (!url && params.get('class') && !params.get('repo')) toastError(`The link names the class ${params.get('class')}, but not where it is: &repo=<owner/repo> is missing.`);
   if (!url) return;
   for (const k of ['src', 'class', 'repo', 'ref', 'path']) params.delete(k);
   const q = params.toString();
@@ -257,23 +264,29 @@ function importClassText(text, before) {
   if (!text) throw new Error('Nothing to open');
   const d = fromClass(text, clone(state.design));
   if (before) before();
-  replaceDesign(d);
+  replaceOrFail(d);
   const r = classReport();
   const lines = [];
   const seen = `${d.attributes.length} attribute(s), ${r.unknown.length ? 'controls the palette does not know kept as imported: ' + r.unknown.join(', ') : 'every control in the palette'}`;
   lines.push(seen);
   if (r.kept.length) lines.push(`Kept as ABAP - ${r.kept.length} attribute(s) the editor has no field for, written back into the view as they are (set one in the editor to replace it): ${r.kept.map((x) => `${x.control}.${x.attr} = ${x.abap}`).join('; ')}`);
   if (r.dropped.length) lines.push(`Could not import - ${r.dropped.length} attribute(s) of the View, which the editor writes itself: ${r.dropped.map((x) => `${x.attr} = ${x.abap}`).join('; ')}`);
+  if (r.comments) lines.push(`${r.comments} comment line(s) inside the view chain are not kept - the editor writes the chain anew`);
   if (r.skipped.length) lines.push(`Public attributes of a type the Data tab has not, left to the class: ${r.skipped.map((x) => `${x.name} (${x.type})`).join(', ')}`);
   if (r.seeds.length) lines.push(`Sample data not read: ${r.seeds.join('; ')}`);
   if (r.handlers.length) lines.push(`${r.handlers.length} event handler(s) dropped: ${[...new Set(r.handlers)].join(', ')}`);
   if (r.attributes.length) lines.push(`Dropped, the editor has no place for: ${r.attributes.join(', ')}`);
   if (r.expressions) lines.push(`${r.expressions} binding(s) kept as UI5 expressions (ƒx)`);
   const body = h('div', {}, lines.map((t) => h('p', { text: t })));
-  const buttons = [{ text: 'OK', primary: !r.unresolved.length, action: () => true }];
-  if (r.unresolved.length) {
-    body.append(h('p', {}, h('b', { text: `${r.unresolved.length} binding(s) name no public attribute: ` }), r.unresolved.map((u) => `{/${u.path}}`).join(', ')));
-    buttons.unshift({ text: `Create ${r.unresolved.length} attribute(s)`, primary: true, action: () => { createImportedAttributes(r.unresolved); return true; } });
+  // a path the view names as text ({/NAME}) without an attribute of the Data
+  // tab behind it: one the class does not declare can be created - one it
+  // declares, of a type the Data tab has not, is the class's own
+  const declared = new Set((d.abap.declared || []).map((name) => name.toLowerCase()));
+  const creatable = r.unresolved.filter((u) => !declared.has(u.path.toLowerCase()));
+  const buttons = [{ text: 'OK', primary: !creatable.length, action: () => true }];
+  if (creatable.length) {
+    body.append(h('p', {}, h('b', { text: `${creatable.length} binding(s) name no public attribute: ` }), creatable.map((u) => `{/${u.path}}`).join(', ')));
+    buttons.unshift({ text: `Create ${creatable.length} attribute(s)`, primary: true, action: () => { createImportedAttributes(creatable); return true; } });
   }
   dialog(`Opened ${d.className}`, body, buttons);
 }
@@ -317,6 +330,16 @@ export async function openInVscode() {
   }
 }
 
+// The text of a file. What SAP GUI downloads is often no UTF-8 but the
+// code page of the PC: read as UTF-8, every umlaut of the author's comments
+// would be a � in the class that is exported
+async function textOf(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 export function openFile(accept) {
   const inp = $('#fileInput');
   inp.accept = accept || '.json,.xml';
@@ -324,12 +347,12 @@ export function openFile(accept) {
   inp.onchange = async () => {
     const f = inp.files[0];
     if (!f) return;
-    const text = await f.text();
     try {
+      const text = await textOf(f);
       // a design is JSON - checked first: its indented lines start with a
       // quote, which would read as an ABAP comment
       if (/\.json$/i.test(f.name) || /^\s*\{/.test(text)) {
-        replaceDesign(normalizeDesign(JSON.parse(text)));
+        replaceOrFail(normalizeDesign(JSON.parse(text)));
         toast(`Opened ${f.name}`);
       } else if (/\.xml$/i.test(f.name) || /^\s*</.test(text)) {
         importXmlText(text);
@@ -353,7 +376,7 @@ export function saveDesign() {
 
 export async function exportZip() {
   const d = state.design;
-  const errors = validate(d).filter((i) => i.level === 'error');
+  const errors = problems(d).filter((i) => i.level === 'error');
   if (errors.length) {
     const go = await choose(`${errors.length} problem(s) - the class may not activate`, [
       h('ul', {}, errors.slice(0, 5).map((e) => h('li', { text: e.text }))),

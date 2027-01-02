@@ -69,6 +69,12 @@ const dump = await page.evaluate((mods) => new Promise((ok, fail) => {
 
 await browser.close();
 server.close();
+// a tree of another release under this one's name would hold the catalogue
+// to controls and properties the old system does not have
+if (!`${dump.version}.`.startsWith(`${version}.`)) {
+  console.error(`The UI5 at ${process.env.UI5_RESOURCES || src} is ${dump.version}, not ${version} - nothing written`);
+  process.exit(1);
+}
 const file = new URL(`../test/ui5-${version.split('.').slice(0, 2).join('.')}.json`, import.meta.url);
 await writeFile(file, JSON.stringify(dump, null, 1) + '\n');
 console.log(`UI5 ${dump.version}: ${Object.keys(dump.controls).length} controls -> ${file.pathname}`);
