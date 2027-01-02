@@ -10,6 +10,7 @@ import { state, commit, select } from './store.js';
 import { $, h, options, toast, choose, dialog, rememberFocus, restoreFocus } from './dom.js';
 import { newTableAttribute, newAttributeFor } from './edit.js';
 import { focusProp } from './inspector.js';
+import { writtenClass } from './code.js';
 
 
 export function renderData() {
@@ -283,7 +284,7 @@ function applyFix(fix) {
 }
 
 export function renderIssues() {
-  const issues = problems(state.design);
+  const issues = problems(state.design, writtenClass);
   const errors = issues.filter((i) => i.level === 'error').length;
   const warns = issues.filter((i) => i.level === 'warning').length;
   const badge = $('#issueCount');

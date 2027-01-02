@@ -63,6 +63,28 @@ test('clicking a line of the class selects its control', async ({ designer: page
   await expect(page.locator('#crumbs .cur')).toHaveText('SimpleForm');
 });
 
+test('an edit writes only its own lines of the class anew, and the pane shows the class', async ({ designer: page }) => {
+  const pane = () => page.evaluate(() => [...document.querySelectorAll('#code .ln')].map((l) => (l.textContent === ' ' ? '' : l.textContent)).join('\n'));
+  const source = () => page.evaluate(() => window.designer.generateClassSource(window.designer.state.design).replace(/\n$/, ''));
+  const edit = (fn) => page.evaluate(async (body) => {
+    window.designer.commit((d) => { new Function('d', body)(d); }); // eslint-disable-line no-new-func
+    await new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); });
+  }, fn);
+  const kept = () => page.evaluate(() => [...document.querySelectorAll('#code .ln')].filter((l) => l.kept).length);
+  await page.evaluate(() => { for (const l of document.querySelectorAll('#code .ln')) l.kept = true; });
+  const lines = await page.locator('#code .ln').count();
+  await edit('d.root.aggs.content[0].props.title.v = "Another title"');
+  await expect(page.locator('#code')).toContainText('v = `Another title`');
+  expect(await kept()).toBe(lines - 1);
+  expect(await pane()).toBe(await source());
+  // a line more, the other tab and back: the whole pane
+  await edit('d.root.aggs.content[0].props.showNavButton = { m: "s", v: "true" }');
+  expect(await pane()).toBe(await source());
+  await page.click('[data-code="xml"]');
+  await page.click('[data-code="abap"]');
+  expect(await pane()).toBe(await source());
+});
+
 test('the toolbar on the selected control deletes it', async ({ designer: page }) => {
   const before = (await nodeIds(page, 'Switch')).length;
   await preview(page).locator('[id*="--n"][role="switch"]').first().click();

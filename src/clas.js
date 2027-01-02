@@ -1296,10 +1296,11 @@ function canvasOnlyValues(design) {
 // a line ABAP does not take. A control nested very deep leaves its line no
 // room (the chain writer cuts a text, never a call or a binding), and so
 // does an attribute kept as ABAP that is longer than a line
-export function problems(design) {
+// `write`: the class of this very design, where the caller has it already
+export function problems(design, write = () => classSource(design)) {
   const issues = validate(design);
   let written;
-  try { written = classSource(design); } catch (err) {
+  try { written = write(); } catch (err) {
     issues.push({ level: 'error', text: `The class cannot be written: ${err.message}` });
     return issues;
   }
