@@ -262,10 +262,15 @@ function storeDesign(json) {
 
 // The design of another tab this one is about to overwrite goes to Recent:
 // that tab may be closed by now, and nobody else has it. Two tabs edited
-// in turn leave one entry, not one per edit.
+// in turn leave one entry, not one per edit - of the same design, which its
+// first control tells: a third tab's takes nobody's place.
 let theirs = null;
 function keepTheirs(json) {
-  try { theirs = rememberRecent(normalizeDesign(JSON.parse(json)), theirs); } catch { /* not a design */ }
+  try {
+    const d = normalizeDesign(JSON.parse(json));
+    const top = (x) => x.root.aggs.content[0] && x.root.aggs.content[0].id;
+    theirs = rememberRecent(d, theirs && top(JSON.parse(theirs.json)) === top(d) ? theirs : null);
+  } catch { /* not a design */ }
 }
 
 // another tab of the editor saved its design over this one's: say so -

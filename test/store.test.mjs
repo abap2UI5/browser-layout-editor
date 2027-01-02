@@ -185,7 +185,8 @@ test('work on a design that Undo went back past is under Recent once an edit end
 
 test('the design of another tab this one overwrites is under Recent', () => withStore(({ store, describe, open, recent }) => {
   describe('mine');
-  const theirs = (description) => store.set(DESIGN_KEY, JSON.stringify({ ...template('table'), description }));
+  const other = template('table');
+  const theirs = (description, d = other) => store.set(DESIGN_KEY, JSON.stringify({ ...d, description }));
   theirs('theirs');
   describe('mine, edited on');
   assert.equal(open(), 'mine, edited on');
@@ -196,6 +197,10 @@ test('the design of another tab this one overwrites is under Recent', () => with
   // what this tab wrote itself is nobody else's
   describe('mine at last');
   assert.deepEqual(recent(), ['theirs 3']);
+  // a third tab's design is one of its own
+  theirs('the third', template('table'));
+  describe('mine after all');
+  assert.deepEqual(recent(), ['the third', 'theirs 3']);
 }));
 
 test('a full store keeps the newest: the design that is open, then the one just replaced', () => withStore(({ quota, used, describe, open, recent }) => {
