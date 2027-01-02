@@ -372,3 +372,19 @@ for (const release of ['750', '702']) {
     assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)), 'and the view is the one the designer shows');
   });
 }
+
+test('the description is one line of valid XML, cut between characters', () => {
+  const xmlOf = (description) => {
+    const d = createDesign();
+    d.className = 'ZCL_X';
+    d.description = description;
+    const files = abapGitFiles(d);
+    return [files['src/zcl_x.clas.xml'].match(/<DESCRIPT>([^]*?)<\/DESCRIPT>/)[1], files['src/package.devc.xml'].match(/<CTEXT>([^]*?)<\/CTEXT>/)[1]];
+  };
+  assert.deepEqual(xmlOf('Orders\r\nto\u0001 process\uFFFF'), ['Orders to process', 'Orders to process']);
+  // the 60th place is the first half of a pair
+  const cut = 'x'.repeat(59);
+  assert.deepEqual(xmlOf(`${cut}\u{1F600}y`), [cut, cut]);
+  // nothing left to say: the class name
+  assert.deepEqual(xmlOf(' \n\u0002'), ['ZCL_X', 'ZCL_X']);
+});

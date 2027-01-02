@@ -78,7 +78,7 @@ export function download(name, data, type) {
 
 export function dialog(title, body, buttons) {
   const dlg = $('#dlg');
-  dlg.replaceChildren(h('header', { text: title }), h('div', { class: 'body' }, body),
+  dlg.replaceChildren(h('header', { id: 'dlgTitle', text: title }), h('div', { class: 'body' }, body),
     h('footer', {}, buttons.map((b) => h('button', { class: b.primary ? 'primary' : '', onclick: () => { if (b.action() !== false) dlg.close(); } }, b.text))));
   dlg.showModal();
 }
@@ -91,7 +91,7 @@ export function choose(title, text, buttons) {
     const dlg = $('#dlg');
     let answer = null;
     const body = h('div', {}, (Array.isArray(text) ? text : [text]).map((t) => (t instanceof Node ? t : h('p', { text: t }))));
-    dlg.replaceChildren(h('header', { text: title }), h('div', { class: 'body' }, body),
+    dlg.replaceChildren(h('header', { id: 'dlgTitle', text: title }), h('div', { class: 'body' }, body),
       h('footer', {}, buttons.map((b) => h('button', { class: b.primary ? 'primary' : b.danger ? 'danger' : '', 'data-value': String(b.value), onclick: () => { answer = b.value; dlg.close(); } }, b.text))));
     dlg.addEventListener('close', () => resolve(answer), { once: true });
     // asked from inside a dialog: the question takes its place

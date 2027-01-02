@@ -675,3 +675,34 @@ test('pasted rows: a quoted cell keeps its line break and its separator, whateve
   // and a quote inside a cell never opens one
   assert.deepEqual(parseSampleRows('5" nail,3', fields, false).rows, [{ NAME: '5" nail', QTY: '3' }]);
 });
+
+test('a name the view cannot write is no name of a design', () => {
+  const d = normalizeDesign({
+    version: 1, className: { a: 1 }, description: ['x'], namespaces: { 'a b': 'x.y', ok: 'my.lib', bad: 7 },
+    root: { aggs: { content: [{
+      type: 'Button', id: 'n1',
+      props: { text: 'Save', id: 'mine', 'a b': 'x', 'x" onload="y': 'z', 'ok:data': '1' },
+      events: { press: 'SAVE', 'pr ess': 'B' },
+      aggs: { 'de pendents': [{ type: 'Text' }] },
+    }] } },
+  });
+  assert.equal(d.className, 'ZCL_MY_APP');
+  assert.equal(d.description, '');
+  assert.deepEqual(d.namespaces, { ok: 'my.lib' });
+  const [n] = d.root.aggs.content;
+  assert.deepEqual(Object.keys(n.props), ['text', 'ok:data']);
+  assert.deepEqual(n.events, { press: 'SAVE' });
+  assert.deepEqual(n.aggs, {});
+  // one id per control in the canvas's view
+  assert.equal(toXml(d, { preview: true }).match(/<Button[^>]*>/)[0].match(/ id="/g).length, 1);
+  for (const type of ['But ton', 'Button onload="x"', 'a:b:c', '1Button', '']) {
+    assert.throws(() => normalizeDesign({ version: 1, root: { aggs: { content: [{ type }] } } }), /not a designer file/, type);
+  }
+});
+
+test('the canvas\'s view stays XML whatever an event or a text says', () => {
+  const d = normalizeDesign({ version: 1, root: { aggs: { content: [{ type: 'Button', props: { text: 'a\uFFFEb\uFFFFc\uD83Dd\u{1F600}' }, events: { press: 'A\' x="<' } }] } } });
+  const xml = toXml(d, { preview: true });
+  assert.match(xml, /text="abcd\u{1F600}"/u);
+  assert.match(xml, /press="\.onEvent\('A\\' x=&quot;&lt;'\)"/);
+});

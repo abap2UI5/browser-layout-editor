@@ -71,8 +71,8 @@ export function normalizeDesign(d) {
     step(d);
     d.version += 1;
   }
-  d.className = String(d.className || 'ZCL_MY_APP');
-  d.description = String(d.description || '');
+  d.className = typeof d.className === 'string' && d.className ? d.className : 'ZCL_MY_APP';
+  d.description = typeof d.description === 'string' ? d.description : '';
   // the ABAP release of the class: 7.02, or nothing for 7.40 and later
   if (d.release === '702') d.release = '702'; else delete d.release;
   d.attributes = (Array.isArray(d.attributes) ? d.attributes : []).filter((a) => a && typeof a === 'object');
@@ -109,6 +109,8 @@ export function normalizeDesign(d) {
   nodeShape(d.root);
   if (!Array.isArray(d.root.aggs.content)) d.root.aggs.content = [];
   if (d.namespaces !== undefined && !isRecord(d.namespaces)) delete d.namespaces;
+  // a prefix the view can declare, with the library it stands for
+  if (d.namespaces) d.namespaces = Object.fromEntries(Object.entries(d.namespaces).filter(([p, uri]) => XML_NAME.test(p) && !p.includes(':') && typeof uri === 'string' && uri));
   // the class a design was imported from: its source and where the chain
   // stood in it - without both the design is generated as one drawn here
   const abap = d.abap;
@@ -147,10 +149,17 @@ export function normalizeNode(n) {
   return n;
 }
 
+// what the view writes as the name of a tag or an attribute, a prefix in
+// front of it or not: anything else - a space, a quote - would end the
+// name there, and the view is no XML or says something else
+const XML_NAME = /^[\p{L}_][\p{L}\p{N}_.-]*(?::[\p{L}_][\p{L}\p{N}_.-]*)?$/u;
+
 function nodeShape(n) {
-  if (!isRecord(n) || typeof n.type !== 'string' || !n.type.trim()) throw new Error('not a designer file');
+  if (!isRecord(n) || typeof n.type !== 'string' || !XML_NAME.test(n.type)) throw new Error('not a designer file');
   const props = {};
   for (const [name, value] of Object.entries(isRecord(n.props) ? n.props : {})) {
+    // `id` is the node's own: the canvas writes one on every control
+    if (!XML_NAME.test(name) || name === 'id') continue;
     if (isRecord(value) && VALUE_MODES.includes(value.m)) {
       if (value.m !== 's') value.v = value.v == null ? '' : String(value.v);
       else if (value.v == null || typeof value.v === 'object') value.v = '';
@@ -158,10 +167,10 @@ function nodeShape(n) {
     } else if (['string', 'number', 'boolean'].includes(typeof value)) props[name] = { m: 's', v: value };
   }
   n.props = props;
-  n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([, name]) => typeof name === 'string'));
+  n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([ev, name]) => XML_NAME.test(ev) && typeof name === 'string'));
   const aggs = {};
   for (const [agg, children] of Object.entries(isRecord(n.aggs) ? n.aggs : {})) {
-    if (!Array.isArray(children)) continue;
+    if (!Array.isArray(children) || !XML_NAME.test(agg)) continue;
     aggs[agg] = children;
     children.forEach(nodeShape);
   }

@@ -51,12 +51,34 @@ function wireMenu(button, menu) {
     menu.hidden = !open;
     button.setAttribute('aria-expanded', String(open));
   });
+  // the button has the focus before the entry runs: a dialog it opens gives
+  // the focus back to where it was, and the entry is hidden by then
+  menu.addEventListener('click', () => { if (!onPhone()) button.focus(); }, true);
   menu.addEventListener('click', close);
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) close(); });
   // Escape closes the menu and gives the focus back to its button
   const onEscape = (e) => { if (!onPhone() && e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); close(); button.focus(); } };
   menu.addEventListener('keydown', onEscape);
   button.addEventListener('keydown', onEscape);
+  // the arrow keys walk the entries, as in every menu; Down on the button
+  // opens it
+  const walk = (e) => {
+    if (onPhone() || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    if (menu.hidden) {
+      if (e.key !== 'ArrowDown') return;
+      button.click();
+    }
+    const list = [...menu.querySelectorAll('button:not(:disabled), a[href]')].filter((x) => x.offsetParent);
+    if (!list.length) return;
+    const i = list.indexOf(document.activeElement);
+    const next = { ArrowDown: i + 1, ArrowUp: i < 0 ? list.length - 1 : i - 1, Home: 0, End: list.length - 1 }[e.key];
+    e.preventDefault();
+    e.stopPropagation();
+    list[(next + list.length) % list.length].focus();
+  };
+  menu.addEventListener('keydown', walk);
+  button.addEventListener('keydown', walk);
 }
 
 
@@ -161,6 +183,8 @@ function renderPanel() {
 // the tabs of the drawer: arrow keys go from tab to tab, Home and End to
 // the first and the last, as a tablist does
 function onRailKey(e) {
+  // Ctrl, Alt and Meta with an arrow are the editor's (move, parent)
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   const tabs = [...document.querySelectorAll('.rail-btn')];
   const i = tabs.indexOf(document.activeElement);
   if (i < 0) return;
@@ -345,9 +369,12 @@ on('change', scheduleRender);
 // two tabs of the editor share one browser store: the last edit wins
 onOtherTab((json) => toast('Another tab of the editor saved its design over this one - your next edit here wins', {
   label: 'Load theirs',
-  run: () => { try { replaceDesign(normalizeDesign(JSON.parse(json))); } catch { /* not a design */ } },
+  run: () => { leaveTry(); try { replaceDesign(normalizeDesign(JSON.parse(json))); } catch { /* not a design */ } },
 }));
 on('panel', renderPanel);
+// Try changes no design: what replaces it on the user's word - a link they
+// opened, a template they ask for - goes back to Edit first
+const leaveTry = () => { if (tryMode()) $('[data-mode="design"]').click(); };
 on('select', (opts) => {
   if (state.panel === 'layers') renderLayers();
   renderInspector();
@@ -390,7 +417,7 @@ if (state.refusedPlayground) toast(`The link named a playground on another host 
 function openLinkedDesign() {
   if (!location.hash.startsWith('#d=')) return;
   designFromLink(location.hash).then((d) => {
-    if (d) { replaceDesign(d); toast(`Opened ${d.className} from the link`); }
+    if (d) { leaveTry(); replaceDesign(d); toast(`Opened ${d.className} from the link`); }
   }).catch((err) => toastError(err.message))
     .finally(() => history.replaceState(null, '', location.pathname + location.search));
 }
@@ -399,7 +426,7 @@ window.addEventListener('hashchange', openLinkedDesign);
 
 // a class the playground handed over: #playground=<its share fragment>
 openClassFromPlayground();
-window.addEventListener('hashchange', openClassFromPlayground);
+window.addEventListener('hashchange', () => { if (location.hash.startsWith('#playground=')) leaveTry(); openClassFromPlayground(); });
 
 // the first visit's hint strip - not over a design a link or a class brought
 const fromLink = location.hash.startsWith('#d=') || location.hash.startsWith('#playground=') || new URLSearchParams(location.search).has('src') || new URLSearchParams(location.search).has('class');
@@ -407,7 +434,7 @@ if (!fromLink) {
   showFirstSteps({
     controls: () => { showPanel('insert'); if (onPhone()) showPane('drawer'); const list = $('#insertList'); list.classList.add('is-pointed'); setTimeout(() => list.classList.remove('is-pointed'), 1600); $('#insertSearch').focus(); },
     tryView: () => { if (onPhone()) showPane('canvas'); $('[data-mode="interact"]').click(); },
-    template: newDialog,
+    template: () => { leaveTry(); newDialog(); },
     exportMenu: () => { $('#btnExport').click(); },
   });
 }

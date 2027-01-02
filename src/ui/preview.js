@@ -179,7 +179,13 @@ let renderedDoc = null;
 
 export function sendPreview(now) {
   clearTimeout(previewTimer);
-  if (renderedDoc !== null && renderedDoc !== state.doc) { loadPreview(true); return; }
+  if (renderedDoc !== null && renderedDoc !== state.doc) {
+    // the events the other design raised are not this one's
+    eventLog.length = 0;
+    renderEventLog();
+    loadPreview(true);
+    return;
+  }
   if (state.previewReady) renderedDoc = state.doc;
   const send = () => postPreview({
     type: 'render', xml: toXml(state.design, { preview: true }), model: previewModel(state.design), selected: state.selected, also: state.also, mode: state.mode, label: labelOfSelection(), empty: emptyContainers(),
@@ -306,6 +312,9 @@ window.addEventListener('message', (e) => {
     d.resolve(d.type);
   } else if (msg.type === 'select') {
     closeContextMenu();
+    // the canvas cannot take the focus itself: a field of the editor would
+    // keep it, and Delete would eat its text instead of the control
+    if (document.activeElement) document.activeElement.blur();
     select(msg.id, { extend: !!msg.extend });
   } else if (msg.type === 'defaults') {
     const a = asking.get(msg.key);

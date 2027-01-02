@@ -27,6 +27,9 @@ function filtered() {
 export function renderLayers() {
   const box = $('#layers');
   const scrollTop = box.scrollTop;
+  // the rows are made anew: the focus stays in the outline, or the next
+  // arrow key would go nowhere
+  const focused = box.contains(document.activeElement);
   box.replaceChildren();
   const show = filtered();
 
@@ -113,7 +116,8 @@ export function renderLayers() {
   // the row of the control the properties show, not another selected one
   const sel = box.querySelector('.lrow.sel:not(.also)');
   if (sel && !state.layersNoScroll) sel.scrollIntoView({ block: 'nearest' });
-  if (state.focusLayers) { state.focusLayers = false; if (sel) sel.focus(); }
+  if (sel && (state.focusLayers || focused)) sel.focus({ preventScroll: true });
+  state.focusLayers = false;
 }
 
 // a letter typed in the outline: the next row whose control starts so

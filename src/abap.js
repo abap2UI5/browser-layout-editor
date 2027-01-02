@@ -12,7 +12,7 @@
 
 import { NAMESPACES, splitType } from './catalog.js';
 import { aggNames, collectEvents, typeName, tableTypes, isDirectAgg } from './model.js';
-import { usedNamespaces, namespaceUri } from './xml.js';
+import { usedNamespaces, namespaceUri, XML_FORBIDDEN } from './xml.js';
 import { writeChain, literalPieces } from './vendor/linter/chain-write.mjs';
 
 export const MAX_LINE = 255;
@@ -660,10 +660,17 @@ function xmlText(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&apos;').replace(/"/g, '&quot;');
 }
 
+// A short text of the repository: one line of at most 60 characters, without
+// the characters XML forbids, cut before a surrogate pair rather than in it
+function shortText(s, fallback) {
+  const line = (t) => String(t || '').replace(/[\r\n\t]+/g, ' ').replace(XML_FORBIDDEN, '').trim().slice(0, 60).replace(/\p{Cs}$/u, '').trim();
+  return line(s) || line(fallback);
+}
+
 // The .clas.xml abapGit writes: with the BOM, LF line ends and a final
 // newline - anything else comes back as a diff on the first pull
 export function generateClassXml(design) {
-  const desc = (design.description || design.className).slice(0, 60);
+  const desc = shortText(design.description, design.className);
   return '﻿' + [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<abapGit version="v1.0.0" serializer="LCL_OBJECT_CLAS" serializer_version="v1.0.0">',
@@ -699,14 +706,14 @@ export function generateAbapGitXml() {
   ].join('\n') + '\n';
 }
 
-export function generatePackageXml(text) {
+export function generatePackageXml(text, fallback = 'abap2UI5 app') {
   return '﻿' + [
     '<?xml version="1.0" encoding="utf-8"?>',
     '<abapGit version="v1.0.0" serializer="LCL_OBJECT_DEVC" serializer_version="v1.0.0">',
     ' <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">',
     '  <asx:values>',
     '   <DEVC>',
-    `    <CTEXT>${xmlText(String(text).slice(0, 60))}</CTEXT>`,
+    `    <CTEXT>${xmlText(shortText(text, fallback))}</CTEXT>`,
     '   </DEVC>',
     '  </asx:values>',
     ' </asx:abap>',
@@ -718,7 +725,7 @@ export function generatePackageXml(text) {
 export function abapGitFiles(design) {
   return {
     '.abapgit.xml': generateAbapGitXml(),
-    'src/package.devc.xml': generatePackageXml(design.description || design.className),
+    'src/package.devc.xml': generatePackageXml(design.description, design.className),
     [`src/${fileName(design.className, 'clas.abap')}`]: generateClass(design),
     [`src/${fileName(design.className, 'clas.xml')}`]: generateClassXml(design),
   };

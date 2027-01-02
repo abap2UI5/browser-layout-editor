@@ -464,6 +464,11 @@ test('where a class may come from', () => {
   assert.equal(repoClassUrl('ZCL_X', 'o/r', 'feature/x'), 'https://raw.githubusercontent.com/o/r/feature/x/src/zcl_x.clas.abap');
   assert.equal(repoClassUrl('ZCL_X', 'o/r', 'a b/#c'), 'https://raw.githubusercontent.com/o/r/a%20b/%23c/src/zcl_x.clas.abap');
   assert.throws(() => repoClassUrl('ZCL_X', 'not a repo'), /owner\/repo/);
+  // the folder is a path, never a query or a fragment - and nothing walks up
+  assert.equal(repoClassUrl('ZCL_X', 'o/r', 'main', '/src/a?b#c/'), 'https://raw.githubusercontent.com/o/r/main/src/a%3Fb%23c/zcl_x.clas.abap');
+  assert.throws(() => repoClassUrl('ZCL_X', 'o/..'), /owner\/repo/);
+  for (const ref of ['..', 'a/../b', '.', 'a//b']) assert.throws(() => repoClassUrl('ZCL_X', 'o/r', ref), /not a branch/, ref);
+  for (const path of ['..', 'src/../../x']) assert.throws(() => repoClassUrl('ZCL_X', 'o/r', 'main', path), /not a folder/, path);
 });
 
 test('raw attributes: kept on their control, replaced by what the editor sets, gone with the control', () => {

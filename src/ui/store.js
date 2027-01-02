@@ -94,8 +94,28 @@ export function isLinkablePlayground(v) {
 // checks the same shape, and the hosts above, in its own script)
 export const isUi5Url = (v) => /^(https?:\/\/|\.{0,2}\/)[^"'<>\s]*$/.test(v);
 
+// The preferences as the editor can use them: what an older editor or a
+// hand wrote and no panel can read is dropped for the default - one broken
+// entry must not keep the editor from starting, at every start
+const PREF_SHAPES = {
+  device: (v) => /^\d+(?:px|%)$/.test(v),
+  theme: (v) => /^(?:auto|sap_\w+)$/.test(v),
+  ui5: (v) => typeof v === 'string',
+  view: (v) => ['split', 'canvas', 'code'].includes(v),
+  zoom: (v) => v > 0 && v <= 1,
+  drawerW: (v) => Number.isFinite(v) && v > 0,
+  inspectorW: (v) => Number.isFinite(v) && v > 0,
+  recentTypes: (v) => Array.isArray(v) && v.every((t) => typeof t === 'string'),
+};
+export function readPrefs(json) {
+  let stored = null;
+  try { stored = JSON.parse(json || '{}'); } catch { /* defaults */ }
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
+  return Object.fromEntries(Object.entries(stored).filter(([k, v]) => !Object.hasOwn(PREF_SHAPES, k) || PREF_SHAPES[k](v)));
+}
+
 export function loadPrefs() {
-  try { Object.assign(state.prefs, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); } catch { /* defaults */ }
+  try { Object.assign(state.prefs, readPrefs(localStorage.getItem(PREFS_KEY))); } catch { /* defaults */ }
   // The canvas theme follows the editor's appearance ('auto') since there
   // is a choice: Horizon was the default before, and prefs are written
   // whole on any change (a width, the zoom), so a stored 'sap_horizon' is
@@ -247,7 +267,7 @@ export function changesDesign() {
 }
 
 // an undo step: the design and what was selected in it
-const step = () => ({ json: snapshot(), selected: state.selected, doc: state.doc });
+const step = () => ({ json: snapshot(), selected: state.selected, also: [...state.also], doc: state.doc });
 
 // the extra selection keeps only controls that are still there
 function pruneSelection() {
@@ -261,7 +281,7 @@ function pruneSelection() {
 export function commit(fn, opts = {}) {
   if (!changesDesign()) return;
   const before = snapshot();
-  const selectedBefore = state.selected;
+  const selectedBefore = { selected: state.selected, also: [...state.also] };
   let next;
   try {
     next = fn(state.design);
@@ -278,7 +298,7 @@ export function commit(fn, opts = {}) {
     return;
   }
   if (!opts.mergeKey || state.lastMergeKey !== opts.mergeKey) {
-    state.undo.push({ json: before, selected: selectedBefore, doc: state.doc });
+    state.undo.push({ json: before, ...selectedBefore, doc: state.doc });
     if (state.undo.length > 200) state.undo.shift();
   }
   state.lastMergeKey = opts.mergeKey || null;
@@ -295,9 +315,9 @@ function restore(entry) {
   state.design = JSON.parse(entry.json);
   state.doc = entry.doc;
   state.lastMergeKey = null;
-  // the control that was selected when the step was taken
+  // the controls that were selected when the step was taken
   if (entry.selected) state.selected = entry.selected;
-  state.also = [];
+  state.also = [...(entry.also || [])];
   state.rev += 1;
   snap = { rev: state.rev, json: entry.json };
   pruneSelection();
@@ -323,8 +343,15 @@ export function redo() {
 // The designs that were replaced - by New, Open, Import or a shared link -
 // so one can go back to them: the last eight, newest first
 const RECENT_KEY = 'abap2ui5-designer:recent';
+// a list of kept designs, without the entries that are none
+function storedList(key) {
+  try {
+    const list = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(list) ? list.filter((r) => r && typeof r.json === 'string' && typeof r.className === 'string') : [];
+  } catch { return []; }
+}
 export function recentDesigns() {
-  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch { return []; }
+  return storedList(RECENT_KEY);
 }
 function rememberRecent(d) {
   if (!d || !d.root) return;
@@ -335,8 +362,10 @@ function rememberRecent(d) {
 }
 
 let docs = 0;
+// true when the design was replaced - in Try it is not, and whoever asked
+// must not say it was
 export function replaceDesign(d) {
-  if (!changesDesign()) return;
+  if (!changesDesign()) return false;
   rememberRecent(state.design);
   state.undo.push(step());
   state.redo = [];
@@ -352,13 +381,14 @@ export function replaceDesign(d) {
   state.rev += 1;
   persist();
   emit('change', {});
+  return true;
 }
 
 // The designs kept in this browser under their class name - a library
 // next to the one design that is open
 const LIBRARY_KEY = 'abap2ui5-designer:library';
 export function libraryDesigns() {
-  try { return JSON.parse(localStorage.getItem(LIBRARY_KEY) || '[]'); } catch { return []; }
+  return storedList(LIBRARY_KEY);
 }
 function writeLibrary(list) {
   localStorage.setItem(LIBRARY_KEY, JSON.stringify(list));

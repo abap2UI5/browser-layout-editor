@@ -9,11 +9,17 @@ import { WRAPPERS, TRY_HINT, tryMode, deleteSelection, duplicateSelection, moveS
 import { copySelection, pasteSelection, copyProperties, pasteProperties } from './edit.js';
 
 let open = null;
+// where the focus was: it goes back there when the menu closes by a key or
+// an entry - a click elsewhere takes it itself
+let before = null;
 
-export function closeContextMenu() {
+export function closeContextMenu(giveBack = false) {
   if (!open) return;
+  const had = open.contains(document.activeElement);
   open.remove();
   open = null;
+  if (giveBack && had && before && before.isConnected) before.focus({ preventScroll: true });
+  before = null;
 }
 
 // at (x, y) of the editor's page, for control `id` - which joins the
@@ -27,7 +33,7 @@ export function openContextMenu(x, y, id) {
   const noEdit = tryMode();
   const item = (text, run, key, cls) => h('button', {
     role: 'menuitem', class: cls || null,
-    onclick: () => { closeContextMenu(); run(); },
+    onclick: () => { closeContextMenu(true); run(); },
   }, h('span', { text }), key ? h('kbd', { text: key }) : null);
   // an edit on the selection: disabled in Try
   const edit = (text, run, key, cls) => {
@@ -55,6 +61,7 @@ export function openContextMenu(x, y, id) {
     h('div', { class: 'ctx-row' }, WRAPPERS.map((w) => edit(w, () => wrapSelection(w)))),
     sep(),
     edit(n > 1 ? `Delete ${n} controls` : 'Delete', () => deleteSelection(), 'Del', 'danger'));
+  before = document.activeElement;
   document.body.append(menu);
   open = menu;
   // inside the window, whatever the corner
@@ -68,7 +75,7 @@ export function openContextMenu(x, y, id) {
     e.stopPropagation();
     const list = items();
     const i = list.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextMenu(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeContextMenu(true); return; }
     const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
     if (next === undefined) return;
     e.preventDefault();
@@ -92,10 +99,10 @@ if (typeof window !== 'undefined') {
     if (!open || e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();
-    closeContextMenu();
+    closeContextMenu(true);
   }, true);
-  window.addEventListener('blur', closeContextMenu);
-  window.addEventListener('resize', closeContextMenu);
+  window.addEventListener('blur', () => closeContextMenu());
+  window.addEventListener('resize', () => closeContextMenu());
   // a wheel, not a scroll: selecting the control scrolls the code to it
   document.addEventListener('wheel', (e) => { if (open && !open.contains(e.target)) closeContextMenu(); }, { capture: true, passive: true });
 }

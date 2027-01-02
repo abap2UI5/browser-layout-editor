@@ -13,12 +13,14 @@ import { aggNames, newId, isDirectAgg } from './model.js';
 // as z2ui5_cl_ui5_util_context=>c_escape_xml( ) escapes: a line break or
 // a tab as a character reference - written as it is, XML attribute-value
 // normalization turns it into a space, and the canvas would show one line
-// where the app shows two; the control characters XML 1.0 forbids dropped
+// where the app shows two; the characters XML 1.0 forbids dropped (the
+// control characters, U+FFFE, U+FFFF and half a surrogate pair)
 export function escapeXml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
     .replace(/\n/g, '&#xA;').replace(/\r/g, '&#xD;').replace(/\t/g, '&#x9;')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+    .replace(XML_FORBIDDEN, '');
 }
+export const XML_FORBIDDEN = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\p{Cs}]/gu;
 
 // literal text must not be read as a binding: UI5 parses `{` in every
 // attribute, the view's escape for a literal brace is a backslash
@@ -71,7 +73,7 @@ export function namespaceUri(design, ns) {
 export function toXml(design, options = {}) {
   const preview = !!options.preview;
   const lines = [];
-  const nsAttrs = usedNamespaces(design).map((ns) => (ns ? `xmlns:${ns}="${namespaceUri(design, ns)}"` : `xmlns="${NAMESPACES['']}"`));
+  const nsAttrs = usedNamespaces(design).map((ns) => (ns ? `xmlns:${ns}="${escapeXml(namespaceUri(design, ns))}"` : `xmlns="${NAMESPACES['']}"`));
   const viewAttrs = [...nsAttrs, 'displayBlock="true"', 'height="100%"'];
   lines.push(`<mvc:View ${viewAttrs.join(' ')}>`);
   for (const child of design.root.aggs.content || []) emit(child, 1);
@@ -91,7 +93,7 @@ export function toXml(design, options = {}) {
     }
     for (const [ev, name] of Object.entries(node.events || {})) {
       if (!name) continue;
-      attrs.push(preview ? `${ev}=".onEvent('${name}')"` : `${ev}="${escapeXml(`.onEvent('${name}')`)}"`);
+      attrs.push(`${ev}="${escapeXml(`.onEvent('${String(name).replace(/[\\']/g, '\\$&')}')`)}"`);
     }
     const open = `${pad}<${node.type}${attrs.length ? ' ' + attrs.join(' ') : ''}`;
     const aggs = aggNames(node).filter((a) => (node.aggs[a] || []).length);

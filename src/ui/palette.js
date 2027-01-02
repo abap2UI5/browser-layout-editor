@@ -104,11 +104,14 @@ export function openPalette() {
     listBox.replaceChildren(...shown.map((c, i) => h('div', {
       class: `cmdk-item${i === active ? ' active' : ''}`,
       role: 'option',
+      id: `cmdk-${i}`,
       'aria-selected': i === active ? 'true' : 'false',
       onmousemove: () => { if (active !== i) { active = i; render(); } },
       onclick: () => run(i),
     }, h('span', { class: 'ck', text: c.kind }), h('span', { text: c.title }), c.detail ? h('span', { class: 'cd', text: c.detail }) : null)));
     listBox.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+    // the focus stays in the field: this names the entry Enter runs
+    if (shown.length) input.setAttribute('aria-activedescendant', `cmdk-${active}`); else input.removeAttribute('aria-activedescendant');
   };
   const run = (i) => {
     const c = shown[i];

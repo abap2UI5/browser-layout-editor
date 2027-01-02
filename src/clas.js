@@ -1395,13 +1395,20 @@ export function sourceUrl(raw, origin) {
 }
 
 // ?class=zcl_my_app&repo=owner/repo[&ref=main][&path=src] -> the raw URL
+// `.` and `..` walk up in a URL: no owner, branch or folder is called so
+const isDots = (s) => /^\.\.?$/.test(s);
 export function repoClassUrl(className, repo, ref = 'main', path = 'src') {
   const m = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/.exec(String(repo || '').trim());
-  if (!m) throw new Error(`${repo} is not owner/repo`);
+  if (!m || m.slice(1).some(isDots)) throw new Error(`${repo} is not owner/repo`);
   if (!/^[A-Za-z0-9_/]+$/.test(className || '')) throw new Error(`${className} is not a class name`);
   const dir = String(path || '').replace(/^\/+|\/+$/g, '');
   // a branch like feature/x keeps its slashes; a namespaced class's file
   // name has # (fileName( ) writes / as #), which a URL takes as fragment
-  const refPath = String(ref).split('/').map(encodeURIComponent).join('/');
-  return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${refPath}/${dir ? `${dir}/` : ''}${encodeURIComponent(fileName(className, 'clas.abap'))}`;
+  const segments = (what, text) => {
+    const parts = String(text).split('/');
+    if (!parts.every((s) => s && !isDots(s))) throw new Error(`${text} is not a ${what}`);
+    return parts.map(encodeURIComponent).join('/');
+  };
+  const refPath = segments('branch', ref);
+  return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${refPath}/${dir ? `${segments('folder', dir)}/` : ''}${encodeURIComponent(fileName(className, 'clas.abap'))}`;
 }

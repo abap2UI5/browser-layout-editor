@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location ??= new URL('http://127.0.0.1:8080/index.html');
-const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, state } = await import('../src/ui/store.js');
+const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, readPrefs, state } = await import('../src/ui/store.js');
 const { STARTERS } = await import('../src/starters.js');
 
 test('a link may name a version, local, a path on this server or a trusted host', () => {
@@ -111,4 +111,11 @@ test('a design link that was cut off or changed says it is damaged', async () =>
   for (const h of [hash.slice(0, -40), hash.slice(0, 40), `${hash}%`, '#d=', '#d=%%%', '#d=not base64', '#d=AAAA', `#d=${hash.slice(8)}`]) {
     await assert.rejects(designFromLink(h), (err) => err.message === DAMAGED_LINK && !/fetch/i.test(err.message), h.slice(0, 30));
   }
+});
+
+test('preferences nobody can read give way to the defaults', () => {
+  assert.deepEqual(readPrefs('{"recentTypes":{"a":1},"view":"nope","theme":7,"zoom":"x","device":null,"ui5":[],"drawerW":"9","themeAuto":1}'), { themeAuto: 1 });
+  const good = { recentTypes: ['Button'], view: 'code', theme: 'sap_horizon', zoom: 0.5, device: '390px', ui5: '1.120', drawerW: 300 };
+  assert.deepEqual(readPrefs(JSON.stringify(good)), good);
+  for (const broken of [null, '', '{', '[]', '7', 'null']) assert.deepEqual(readPrefs(broken), {}, String(broken));
 });

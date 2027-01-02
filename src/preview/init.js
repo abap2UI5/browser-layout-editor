@@ -439,8 +439,13 @@ sap.ui.define([
   }
 
   document.addEventListener('keydown', function (e) {
-    // the designer's shortcuts work while the preview has the focus
-    if (mode !== 'design') return;
+    // the designer's shortcuts work while the preview has the focus; in Try
+    // the keys are the app's, but for the two that change no design and
+    // that the browser would take itself (save the page, its search)
+    var ctrl = e.ctrlKey || e.metaKey;
+    var key = String(e.key || '').toLowerCase();
+    if (mode !== 'design' && !(ctrl && (key === 's' || key === 'k'))) return;
+    if (ctrl && /^[skdzy]$/.test(key)) e.preventDefault();
     post({ type: 'key', key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey });
   });
 

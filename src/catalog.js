@@ -10,6 +10,11 @@
 //
 // A key is the XML name as the view writes it: `Button` for sap.m, a prefix
 // for every other library (`core:Item`, `form:SimpleForm`).
+//
+// What an aggregation takes: with `allow` only the types it lists - needed
+// wherever UI5 types the aggregation (a Button, a Column); without it every
+// control except those of the category Parts, and of these the ones it
+// names under `parts`.
 
 export const NAMESPACES = {
   '': 'sap.m',
@@ -94,7 +99,7 @@ export const CONTROLS = {
       layout: en(['ResponsiveGridLayout', 'ColumnLayout', 'GridLayout', 'ResponsiveLayout']),
       labelSpanL: int, labelSpanM: int, columnsL: int, columnsM: int, width: size,
     },
-    aggs: { content: {} },
+    aggs: { content: { parts: ['core:Title'] } },
     defaultAgg: 'content',
     init: {
       props: { title: 'Form', editable: 'true', layout: 'ResponsiveGridLayout' },
@@ -261,7 +266,7 @@ export const CONTROLS = {
   'f:DynamicPageTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: {}, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -270,7 +275,7 @@ export const CONTROLS = {
     category: 'Layout',
     props: { showAnchorBar: bool, upperCaseAnchorBar: bool, enableLazyLoading: bool, subSectionLayout: en(['TitleOnTop', 'TitleOnLeft']), useIconTabBar: bool, showHeaderContent: bool, showTitleInHeaderContent: bool, alwaysShowContentHeader: bool, headerContentPinnable: bool, toggleHeaderOnTitleClick: bool, preserveHeaderStateOnScroll: bool, showFooter: bool, height: size, visible: bool },
     events: ['navigate', 'toggleAnchorBar'],
-    aggs: { headerTitle: { single: true, allow: ['uxap:ObjectPageDynamicHeaderTitle'] }, headerContent: {}, sections: { allow: ['uxap:ObjectPageSection'] }, footer: { single: true, allow: TOOLBARS } },
+    aggs: { headerTitle: { single: true, allow: ['uxap:ObjectPageDynamicHeaderTitle'] }, headerContent: { parts: ['ObjectAttribute'] }, sections: { allow: ['uxap:ObjectPageSection'] }, footer: { single: true, allow: TOOLBARS } },
     defaultAgg: 'sections',
     init: {
       aggs: {
@@ -286,7 +291,7 @@ export const CONTROLS = {
   'uxap:ObjectPageDynamicHeaderTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: {}, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -349,7 +354,7 @@ export const CONTROLS = {
   TileContent: { category: 'Parts', props: { footer: str, unit: str, visible: bool }, aggs: { content: { single: true, allow: ['NumericContent', 'ImageContent', 'NewsContent', 'FeedContent', 'Text'] } }, defaultAgg: 'content' },
   NumericContent: { category: 'Parts', props: { value: str, scale: str, indicator: en(['None', 'Up', 'Down']), valueColor: en(['Neutral', 'Good', 'Critical', 'Error']), icon: icon, withMargin: bool, visible: bool }, events: ['press'], init: { props: { value: '42' } } },
 
-  'core:Title': { category: 'Display', props: { text: str, icon: icon, level: en(TITLE_LEVEL), emphasized: bool }, init: { props: { text: 'Section' } } },
+  'core:Title': { category: 'Parts', props: { text: str, icon: icon, level: en(TITLE_LEVEL), emphasized: bool }, init: { props: { text: 'Section' } } },
   'core:HTML': { category: 'Display', props: { content: { type: 'string', hint: 'markup that opens with a tag: <div>…</div>', sample: '<span>Text</span>' }, preferDOM: bool, sanitizeContent: bool, visible: bool }, init: { props: { content: '<div class="sapUiSmallMargin">HTML</div>' } } },
   ObjectMarker: {
     category: 'Display',
@@ -656,8 +661,8 @@ export function accepts(parentType, agg, childType) {
   if (!a) return false;
   if (a.allow) return a.allow.includes(childType);
   // an open aggregation takes any control except the parts that only make
-  // sense inside their own parent
-  return getControl(childType)?.category !== 'Parts';
+  // sense inside their own parent - `parts` names those at home in it
+  return getControl(childType)?.category !== 'Parts' || !!a.parts?.includes(childType);
 }
 
 // The aggregation a dropped control lands in when the drop names only the

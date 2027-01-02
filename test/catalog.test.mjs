@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CONTROLS, CATEGORIES } from '../src/catalog.js';
+import { CONTROLS, CATEGORIES, accepts } from '../src/catalog.js';
 
 const ui5 = JSON.parse(readFileSync(new URL('./ui5-1.71.json', import.meta.url), 'utf8'));
 const TYPE_OF = { string: ['string'], boolean: ['boolean'], int: ['int'], float: ['float', 'int'], cssSize: ['sap.ui.core.CSSSize'], icon: ['sap.ui.core.URI', 'string'], uri: ['sap.ui.core.URI'] };
@@ -47,3 +47,23 @@ for (const [key, c] of Object.entries(CONTROLS)) {
     for (const p of Object.keys((c.init && c.init.props) || {})) assert.ok(c.props[p], `${key}: init sets ${p}, which the catalogue does not list`);
   });
 }
+
+// An aggregation UI5 types - a Button, a Column - refuses anything else
+// when the view loads, so the catalogue has to say what it takes
+test('an open aggregation is one UI5 takes any control in', () => {
+  for (const [key, c] of Object.entries(CONTROLS)) {
+    for (const [a, def] of Object.entries(c.aggs || {})) {
+      const { type } = ui5.controls[key].aggs[a];
+      if (!def.allow) assert.ok(['sap.ui.core.Control', 'sap.ui.core.Element'].includes(type), `${key}.${a} takes only ${type}: list what fits under allow`);
+      for (const p of def.parts || []) assert.equal(CONTROLS[p]?.category, 'Parts', `${key}.${a}: ${p} is no part`);
+    }
+  }
+});
+
+test('a form title goes into a form, and nowhere a control is asked for', () => {
+  // sap.ui.core.Title is an element, not a control: a VBox with one fails
+  const homes = Object.entries(CONTROLS).flatMap(([key, c]) => Object.keys(c.aggs || {}).filter((a) => accepts(key, a, 'core:Title')).map((a) => `${key}.${a}`));
+  assert.deepEqual(homes, ['form:SimpleForm.content']);
+  assert.ok(accepts('uxap:ObjectPageLayout', 'headerContent', 'ObjectAttribute'));
+  assert.ok(!accepts('f:DynamicPageTitle', 'navigationActions', 'VBox'));
+});

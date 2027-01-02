@@ -53,13 +53,16 @@ export function onKey(e) {
   if (document.querySelector('dialog[open]')) return;
   const t = e.target;
   const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+  // a select and a checkbox hold no text and have no undo of their own:
+  // Ctrl+Z right after a choice takes the choice back
+  const text = typing && t.tagName !== 'SELECT' && !(t.tagName === 'INPUT' && ['checkbox', 'radio', 'range', 'color'].includes(t.type));
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(); return; }
   // a draft in this browser, as in every abap2UI5 tool - never a download,
   // never the browser's "Save page as"
   if (ctrl && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveToBrowser(); return; }
-  if (ctrl && !typing && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-  if (ctrl && !typing && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
+  if (ctrl && !text && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (ctrl && !text && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); return; }
   if (typing) return;
   if (e.key === '?' && !ctrl) { e.preventDefault(); helpDialog(); return; }
   const any = selectedIds().length > 0;

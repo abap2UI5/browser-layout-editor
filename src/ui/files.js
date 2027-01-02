@@ -9,16 +9,22 @@ import { playgroundLink, vscodeLink, filesFromPlaygroundFragment, PLAYGROUND_URL
 import { TOOLS, WORDS, toolUrl } from '../family.js';
 import { withStoredRelease } from './release.js';
 import { zip } from '../zip.js';
-import { state, commit, replaceDesign, showPanel, recentDesigns, designToLink, libraryDesigns, saveToLibrary, removeFromLibrary } from './store.js';
+import { state, commit, replaceDesign, TRY_HINT, showPanel, recentDesigns, designToLink, libraryDesigns, saveToLibrary, removeFromLibrary } from './store.js';
 import { $, h, toast, toastError, download, dialog, choose } from './dom.js';
 import { addControlByName } from './edit.js';
+
+// the design replaced, or an error that says why not: Try changes none
+// (replaceDesign( ) in store.js), and no message may say that it did
+function replaceOrFail(d) {
+  if (!replaceDesign(d)) throw new Error(TRY_HINT);
+}
 
 export function newDialog() {
   dialog('Start from a template', h('div', {},
     h('p', { class: 'hint', text: 'The current design is replaced - Undo brings it back.' }),
     h('div', { class: 'starters' }, STARTERS.map((s) => h('button', {
       class: 'starter',
-      onclick: () => { replaceDesign(withStoredRelease(s.make())); $('#dlg').close(); toast(`New: ${s.title}`); },
+      onclick: () => { const done = replaceDesign(withStoredRelease(s.make())); $('#dlg').close(); toast(done ? `New: ${s.title}` : TRY_HINT); },
     }, h('b', { text: s.title }), h('span', { text: s.text }))))), [{ text: 'Cancel', action: () => true }]);
 }
 
@@ -28,7 +34,7 @@ export function newDialog() {
 export function recentDialog() {
   const when = (t) => new Date(t).toLocaleString();
   const open = (r, what) => {
-    try { replaceDesign(normalizeDesign(JSON.parse(r.json))); $('#dlg').close(); toast(`${what} ${r.className}`); } catch (err) { toastError(err.message); }
+    try { replaceOrFail(normalizeDesign(JSON.parse(r.json))); $('#dlg').close(); toast(`${what} ${r.className}`); } catch (err) { toastError(err.message); }
   };
   const render = () => {
     const saved = libraryDesigns();
@@ -127,7 +133,7 @@ function importXmlText(text, before) {
   if (!text.trim()) throw new Error('Nothing to import');
   const d = fromXml(text, clone(state.design));
   if (before) before();
-  replaceDesign(d);
+  replaceOrFail(d);
   const r = importReport();
   const lines = [];
   if (r.handlers.length) lines.push(`${r.handlers.length} event handler(s) dropped - abap2UI5 events are names: ${[...new Set(r.handlers)].slice(0, 6).join(', ')}${r.handlers.length > 6 ? ', …' : ''}`);
@@ -257,7 +263,7 @@ function importClassText(text, before) {
   if (!text) throw new Error('Nothing to open');
   const d = fromClass(text, clone(state.design));
   if (before) before();
-  replaceDesign(d);
+  replaceOrFail(d);
   const r = classReport();
   const lines = [];
   const seen = `${d.attributes.length} attribute(s), ${r.unknown.length ? 'controls the palette does not know kept as imported: ' + r.unknown.join(', ') : 'every control in the palette'}`;
@@ -335,7 +341,7 @@ export function openFile(accept) {
       // a design is JSON - checked first: its indented lines start with a
       // quote, which would read as an ABAP comment
       if (/\.json$/i.test(f.name) || /^\s*\{/.test(text)) {
-        replaceDesign(normalizeDesign(JSON.parse(text)));
+        replaceOrFail(normalizeDesign(JSON.parse(text)));
         toast(`Opened ${f.name}`);
       } else if (/\.xml$/i.test(f.name) || /^\s*</.test(text)) {
         importXmlText(text);
