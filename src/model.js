@@ -1052,9 +1052,8 @@ export function checkValue(type, v) {
     if (!Number.isFinite(n)) return `"${t}" is not a number`;
     // p LENGTH 16 DECIMALS 2 holds 29 digits before the point
     if (Math.abs(n) >= 1e29) return `"${t}" is too large for p LENGTH 16 DECIMALS 2 (29 digits before the point) - the class dumps`;
-    // from 1e14 on a JS number has no exact cents: the preview shows it rounded
-    if (Math.abs(n) >= 1e14) return `"${t}" is too large for the preview to show exactly (14 digits before the point at most)`;
     if (/^-?\d*\.\d{3,}$/.test(t) || (/e/i.test(t) && n !== Math.round(n * 100) / 100)) return `"${t}" has more than 2 decimals - the class rounds it`;
+    if (typeof cents(t) === 'string') return `"${t}" has more than 15 digits - abap2UI5 sends it as a text, not as a number`;
   }
   if (type === 'int' && !/^-?\d+$/.test(t)) return `"${t}" is not a whole number`;
   if (type === 'int' && (BigInt(t) < INT_MIN || BigInt(t) > INT_MAX)) return `"${t}" is outside the range of type i (${INT_MIN} to ${INT_MAX}) - the class dumps`;
@@ -1090,7 +1089,8 @@ const READS_TEXT = ['ProgressIndicator.percentValue', 'StepInput.value', 'StepIn
 
 // Does property `p` of a `type` take the `values` the model has for it,
 // those of an attribute or a field of `attrType`? Null when it does, else
-// { level, kind: type|empty|value, count, text }: the type does not fit, or
+// { level, kind: type|long|empty|value, count, text }: the type does not fit
+// (`long`: a decimal too long to be sent as a number), or
 // `count` of the values are empty or wrong (`text`: the first of them)
 function checkBound(type, p, def, attrType, values) {
   const text = ['string', 'date', 'time'].includes(attrType);
@@ -1098,8 +1098,10 @@ function checkBound(type, p, def, attrType, values) {
   if (def.type === 'boolean' && attrType !== 'bool') return { level: 'error', kind: 'type' };
   if (def.type === 'int' && !number) return { level: 'error', kind: 'type' };
   if (def.type === 'float' && !number) return { level: READS_TEXT.includes(`${type}.${p}`) ? 'warning' : 'error', kind: 'type' };
-  if (def.list || (!text && (def.pattern || ['enum', 'cssSize', 'uri', 'icon'].includes(def.type)))) return { level: 'error', kind: 'type' };
+  if (def.list || (!text && (def.pattern || def.loose || ['enum', 'cssSize', 'uri', 'icon'].includes(def.type)))) return { level: 'error', kind: 'type' };
   const set = values.filter((v) => v !== undefined);
+  // a decimal of more than 15 digits comes as a text
+  if (['int', 'float'].includes(def.type) && set.some((v) => typeof v === 'string')) return { level: 'error', kind: 'long' };
   if (def.type === 'int' && attrType === 'decimal') return { level: set.every(Number.isInteger) ? 'warning' : 'error', kind: 'type' };
   const empty = def.type === 'enum' || (def.pattern && !def.pattern.test('')) ? set.filter((v) => v === '').length : 0;
   if (empty) return { level: 'error', kind: 'empty', count: empty };
@@ -1111,6 +1113,7 @@ function checkBound(type, p, def, attrType, values) {
 // what checkBound( ) found, in words: `said` names the attribute or the rows
 function boundText(type, p, def, e, said) {
   if (e.kind === 'type') return `${type}.${p} is ${def.type}, ${said.type}${e.level === 'error' ? ' - UI5 fails the view on it' : ''}`;
+  if (e.kind === 'long') return `${type}.${p} is ${def.type}, ${said.type}, and a decimal of more than 15 digits is sent as a text - UI5 fails the view on it`;
   const sep = said[e.kind].startsWith('is ') ? ' ' : ': ';
   if (e.kind === 'empty') return `${type}.${p}${sep}${said.empty} - UI5 fails the view on an empty ${p}${oneOf(def)}`;
   return `${type}.${p}${sep}${said.value}: ${e.text} - UI5 fails the view on it`;
@@ -1181,19 +1184,21 @@ function jsRows(fields, rows) {
   });
 }
 
-// The number a p LENGTH 16 DECIMALS 2 holds for the text `t`. Digits as
-// typed reach the class as they are, and ABAP rounds them half away from
-// zero - on the digits, where a JS number has no exact 1.005. Anything else
-// (.5, 1e3) the generator writes with toFixed( ), so that is what counts
+// What abap2UI5 sends of the p LENGTH 16 DECIMALS 2 that holds the text `t`.
+// Digits as typed reach the class as they are, and ABAP rounds them half
+// away from zero - on the digits, where a JS number has no exact 1.005.
+// Anything else (.5, 1e3) the generator writes with toFixed( ), so that is
+// what counts. A number of more than 15 significant digits, which a JS
+// number does not keep, goes to the browser as a text
 function cents(t) {
-  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t);
-  if (m) {
-    const dec = (m[3] || '').padEnd(3, '0');
-    const hundredths = BigInt(m[2] + dec.slice(0, 2)) + (dec[2] >= '5' ? 1n : 0n);
-    return (m[1] ? -1 : 1) * (Number(hundredths) / 100);
-  }
   const n = Number(t) || 0;
-  return Math.abs(n) < 1e21 ? Number(n.toFixed(2)) : n;
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t) || /^(-?)(\d+)\.(\d+)$/.exec(n.toFixed(2));
+  if (!m) return n;
+  const dec = (m[3] || '').padEnd(3, '0');
+  const hundredths = BigInt(m[2] + dec.slice(0, 2)) + (dec[2] >= '5' ? 1n : 0n);
+  const digits = String(hundredths);
+  if (digits.replace(/0+$/, '').length > 15) return `${m[1]}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+  return (m[1] ? -1 : 1) * (Number(hundredths) / 100) + 0;
 }
 
 // what abap2UI5 sends for the value model_init seeds: the class rounds a
@@ -1202,7 +1207,7 @@ function jsValue(type, v) {
   if (type === 'bool') return v === true || v === 'true' || v === 'X';
   // + 0: a -0 is a 0, as abap2UI5 sends it
   if (type === 'int') return v === '' || v == null ? 0 : (parseInt(v, 10) || 0) + 0;
-  if (type === 'decimal') return v === '' || v == null ? 0 : cents(String(v).trim()) + 0;
+  if (type === 'decimal') return v === '' || v == null ? 0 : cents(String(v).trim());
   // a date or a time the class cannot write (01.02.2024, 8:30) is not in
   // it, and the initial one - midnight - abap2UI5 sends as none
   if (type === 'date') {

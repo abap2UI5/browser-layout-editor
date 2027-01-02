@@ -424,13 +424,13 @@ test('a number too large for its type is warned about, and a decimal is never wr
   assert.match(src, /neg\s+= '-25000000000000000000000\.00'\./);
   assert.match(src, /wide\s+= 123456789012345678901234\./, 'an int is written as typed');
   const warnings = validate(d).filter((i) => i.level === 'warning').map((i) => i.text);
-  for (const name of ['amt', 'neg', 'q', 'n', 'lo', 'wide']) assert.ok(warnings.some((t) => t.startsWith(`${name}: `)), name);
+  for (const name of ['q', 'n', 'lo', 'wide']) assert.ok(warnings.some((t) => t.startsWith(`${name}: `)), name);
   assert.match(checkValue('int', '2147483648'), /outside the range of type i/);
   assert.equal(checkValue('int', '2147483647'), null);
   assert.equal(checkValue('int', '-2147483648'), null);
   assert.match(checkValue('decimal', '1e29'), /too large for p LENGTH 16 DECIMALS 2/);
-  assert.match(checkValue('decimal', '100000000000000'), /preview/);
-  assert.equal(checkValue('decimal', '99999999999999.99'), null);
+  assert.equal(checkValue('decimal', '100000000000000'), null);
+  assert.match(checkValue('decimal', '99999999999999.99'), /sends it as a text/);
 });
 
 test('a control copied into another design brings its namespace: the paste declares it, an undeclared prefix is an error', async () => {
@@ -754,6 +754,14 @@ test('a decimal on the canvas is the number the class holds: rounded on its digi
   const model = previewModel(d);
   assert.deepEqual(Object.keys(values).map((v, i) => [v, model[`DEC${i}`]]), Object.entries(values));
   assert.ok(Object.is(model.DEC10, 0), 'no -0');
+  // more than 15 significant digits: abap2UI5 sends the text, which a
+  // number property does not take
+  d.attributes = ['99999999999999.99', '99999999999999.50', '-123456789012345678.5', '1e21'].map((value, i) => ({ name: `dec${i}`, type: 'decimal', value }));
+  assert.deepEqual(Object.values(previewModel(d)), ['99999999999999.99', 99999999999999.5, '-123456789012345678.50', 1e21]);
+  const slider = createNode('Slider');
+  slider.props.value = { m: 'b', v: 'dec0' };
+  d.root.aggs.content = [slider];
+  assert.match(errors(d)[0], /^Slider\.value is float, dec0 is decimal, and a decimal of more than 15 digits/);
   // the constants the class compares a flag with are not names for an attribute
   assert.match(checkAttributeName('abap_true'), /taken/);
   assert.match(checkAttributeName('abap_false'), /taken/);
