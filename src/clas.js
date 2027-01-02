@@ -253,9 +253,17 @@ export function readViewChain(source) {
   if (first < 0) return { ok: false, why: 'Nothing here builds a view with z2ui5_cl_ui5_view_builder.' };
   if (statements.some((s, i) => i > first && buildsView(s))) return { ok: false, why: 'This class builds more than one view - the editor edits one.' };
 
+  // a statement as a reason names it: its first line of code
+  const said = (s) => {
+    const from = s.start + mask.slice(s.start, s.end).search(/\S/);
+    return source.slice(from, s.end).split('\n')[0].trim().slice(0, 40);
+  };
+  const assign = 'start it with DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ) in the ABAP first.';
+
   const root = { name: '', ns: '', attrs: [], children: [], parent: null };
   const vars = new Map();
-  // how each variable of the chain is declared: inline, or before the chain
+  // how each variable of the chain is declared: inline (`DATA(page)`,
+  // `FINAL(page)`), or before the chain (null)
   const inline = new Map();
   let regionStart = null;
   let regionEnd = null;
@@ -266,16 +274,16 @@ export function readViewChain(source) {
     const st = statements[i];
     const text = mask.slice(st.start, st.end);
     if (i > first && /\bstringify\s*\(/i.test(text)) { stop = i; break; }
-    const m = /^(\s*)((?:DATA\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
+    const m = /^(\s*)((?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+))\s*=\s*)?(z2ui5_cl_ui5_view_builder=>factory|[a-z_]\w*)\s*(?=\(|->)/i.exec(text);
     if (!m) {
-      if (i === first) return { ok: false, why: 'The chain does not start with a plain assignment.' };
+      if (i === first) return { ok: false, why: `The chain does not start with a plain assignment (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
     const target = m[5].toLowerCase();
     const isFactory = target === FACTORY;
     if (!isFactory && !vars.has(target)) {
-      if (i === first) return { ok: false, why: 'The chain does not start with the factory.' };
+      if (i === first) return { ok: false, why: `The chain is part of another statement (${said(st)}) - ${assign}` };
       stop = i;
       break;
     }
@@ -311,10 +319,9 @@ export function readViewChain(source) {
       cursor = applied.cursor;
       at = close + 1;
     }
-    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, !!m[3]); }
+    if (declared) { vars.set(declared, cursor); if (!inline.has(declared)) inline.set(declared, m[3] ? `${/^\s*FINAL/i.test(text) ? 'FINAL' : 'DATA'}(${declared})` : null); }
     regionEnd = st.end;
   }
-  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
   // the view goes on after a statement of another kind (an IF around part
   // of it): what comes after is not read, and the export, which writes the
   // view over the statements it read, would leave it calling a variable it
@@ -332,14 +339,31 @@ export function readViewChain(source) {
     const uses = [...vars.keys()].filter((v) => new RegExp(`(^|[^\\w>-])${v}\\s*->`, 'i').test(text));
     if (/\bstringify\s*\(/i.test(text)) { uses.forEach((v) => rendered.add(v)); continue; }
     const used = uses[0];
-    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${source.slice(statements[stop].start, statements[stop].end).trim().split('\n')[0].slice(0, 40)}) - the editor reads a chain without branches.` };
+    if (used) return { ok: false, why: `The view is built on after other statements (${used}-> after ${said(statements[stop])}) - the editor reads a chain without branches.` };
+    // handed to something else - `add_table( page )`, `lo_box = page` -, which
+    // builds on the view where this does not see it
+    const handed = [...vars.keys()].find((v) => new RegExp(`[(=]\\s*${v}\\s*[.,)\\s](?!\\s*=(?!=))`, 'i').test(text));
+    if (handed) return { ok: false, why: `The view is built on elsewhere (${handed} in ${said(statements[i])}) - the editor reads a chain that is complete in one place.` };
+  }
+  if (root.children.length !== 1) return { ok: false, why: 'The chain does not build exactly one root element.' };
+  // a variable that outlives the method - an attribute of the class - another
+  // method may build on
+  const before = mask.slice(0, regionStart);
+  const local = before.split(/\bMETHOD\b/i).pop();
+  const outside = `${before}\n${mask.slice(regionEnd)}`;
+  for (const [v, how] of inline) {
+    if (how || new RegExp(`\\b${v}\\s+TYPE\\b`, 'i').test(local)) continue;
+    if (new RegExp(`(^|[^\\w>-]|\\bme->)${v}\\s*->\\s*(ele|tag|a|end)\\s*\\(`, 'i').test(outside)) {
+      return { ok: false, why: `The view is built on elsewhere (${v}->, an attribute of the class) - the editor reads a chain that is complete in one place.` };
+    }
   }
   const named = variable || 'view';
   const others = [...rendered].filter((v) => v !== named);
   if (others.length > 1 || (others.length && rendered.has(named))) {
     return { ok: false, why: `The view is rendered from more than one variable (${[...rendered].join(', ')}) - the editor writes the chain as one statement, which declares one.` };
   }
-  const head = others.length ? (inline.get(others[0]) ? `DATA(${others[0]})` : others[0]) : undefined;
+  const from = others[0] || named;
+  const head = others.length || /^FINAL/.test(inline.get(from)) ? inline.get(from) || from : undefined;
   return { ok: true, root: root.children[0], start: regionStart, end: regionEnd, indent, variable: named, ...(head ? { head } : {}) };
 }
 
@@ -381,7 +405,9 @@ function apply(cursor, method, args) {
     const name = (args.n || args.positional || {}).text;
     if (name === undefined) return { ok: false, why: 'An element is added under a name that is not a literal.' };
     if (args.ns && args.ns.text === undefined) return { ok: false, why: 'A namespace prefix is not a literal.' };
-    const node = { name, ns: args.ns ? args.ns.text : '', attrs: [], children: [], parent: cursor };
+    // `mvc:View` without ns: the builder writes the name as it is
+    const colon = args.ns ? -1 : name.indexOf(':');
+    const node = { name: name.slice(colon + 1), ns: args.ns ? args.ns.text : name.slice(0, Math.max(colon, 0)), attrs: [], children: [], parent: cursor };
     cursor.children.push(node);
     return { ok: true, cursor: method === 'ele' ? node : cursor };
   }
@@ -412,6 +438,7 @@ function apply(cursor, method, args) {
     if (!cursor.parent) return { ok: false, why: 'The chain ascends past its own root.' };
     return { ok: true, cursor: cursor.parent };
   }
+  if (method === 'stringify') return { ok: false, why: 'The chain is rendered in the statement that builds it - assign it to a variable and call view->stringify( ) in a statement of its own first.' };
   return { ok: false, why: `${method}( ) is not one of the builder's calls.` };
 }
 
@@ -431,7 +458,7 @@ function attrValue(attr) {
   if (attr.text !== undefined) return { xml: attr.key === 't' ? escapeBindingLiteral(attr.text) : attr.text };
   // an event of a name the editor gives one (A-Z, 0-9, _): any other - `back`,
   // `BtnSave` - is the class's own, and kept as the ABAP it is
-  const ev = /^client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/.exec(raw);
+  const ev = /^(?:me->)?client->_event\(\s*(?:val\s*=\s*)?([`'][A-Za-z0-9_]+[`'])\s*\)$/i.exec(raw);
   if (ev) return checkEventName(literalText(ev[1])) ? null : { event: literalText(ev[1]) };
   const bind = bindPath(raw);
   if (bind) return { xml: `{${bind}}` };
@@ -496,12 +523,12 @@ function templateText(body) {
 // call as older classes spell it -> /S/F when `bare` is allowed; null for
 // every other call
 function bindPath(expr, bare = false) {
-  const m = /^client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/s.exec(expr);
+  const m = /^(?:me->)?client->_bind(_edit|_path)?\(\s*(.*?)\s*\)$/is.exec(expr);
   if (!m) return null;
   const inner = m[2];
   let name = null;
-  let isBare = m[1] === '_path';
-  if (/^(me->)?\w+(-\w+)*$/.test(inner)) name = inner;
+  let isBare = /^_path$/i.test(m[1] || '');
+  if (/^(me->)?\w+(-\w+)*$/i.test(inner)) name = inner;
   else {
     const named = /^val\s*=\s*((?:me->)?\w+(?:-\w+)*)(\s+path\s*=\s*abap_true)?$/i.exec(inner);
     if (!named) return null;
@@ -684,11 +711,22 @@ function elementsOf(text, keyword) {
   return out.filter(Boolean);
 }
 
+// The definition of the class that builds the view, as its match (index, and
+// the name in [1]): a source may hold a helper class in front of it, and a
+// `CLASS lcl_x DEFINITION DEFERRED.` announces one and defines none. The
+// first definition where no implementation holds the chain
+function appClass(mask) {
+  const defs = [...mask.matchAll(/\bCLASS\s+(\S+)\s+DEFINITION\b(?!\s+(?:DEFERRED|LOAD|LOCAL\s+FRIENDS)\b)/gi)];
+  const chain = mask.toLowerCase().indexOf(FACTORY);
+  const impl = [...mask.slice(0, Math.max(chain, 0)).matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\b/gi)].pop();
+  return (impl && defs.find((d) => d[1].toLowerCase() === impl[1].toLowerCase())) || defs[0] || null;
+}
+
 // The attributes of the PUBLIC SECTION, with the structures the TYPES
 // declare; what the editor cannot type is listed in `skipped`
 export function readPublicSection(source) {
   const mask = maskSource(source);
-  const def = /\bCLASS\s+(\S+)\s+DEFINITION\b[\s\S]*?\.\s*/i.exec(mask);
+  const def = appClass(mask);
   if (!def) return null;
   const pub = /\bPUBLIC\s+SECTION\s*\./i.exec(mask.slice(def.index));
   if (!pub) return null;
@@ -716,7 +754,7 @@ export function readPublicSection(source) {
     const pragmas = [...mask.slice(st.start, st.end).matchAll(/##\w+(\[\w*\])?/g)].map((m) => [st.start + m.index, st.start + m.index + m[0].length]);
     let text = '';
     for (let i = st.start; i < st.end; i++) text += mask[i] === ' ' || pragmas.some(([a, b]) => i >= a && i < b) ? ' ' : source[i];
-    text = text.replace(/\s+/g, ' ').replace(/ \.$/, '.').trim();
+    text = oneLine(text).replace(/ \.$/, '.');
     const types = elementsOf(text, 'TYPES');
     if (types) {
       for (const el of types) {
@@ -834,14 +872,17 @@ function seedValue(type, operand) {
 }
 
 // The seeds of the attributes: `name = operand.` for a scalar, `name =
-// VALUE #( ( f = v ... ) ... ).` for a table - read from model_init when
-// the class has one, else from the whole implementation
+// VALUE #( ( f = v ... ) ... ).` for a table, or its rows added one by one
+// (APPEND, INSERT ... INTO TABLE) - read from model_init when the class has
+// one, else from the whole implementation
 export function readSeeds(source, attributes) {
   const mask = maskSource(source);
-  const impl = /\bCLASS\s+\S+\s+IMPLEMENTATION\s*\./i.exec(mask);
+  const name = (appClass(mask) || [])[1];
+  const impl = [...mask.matchAll(/\bCLASS\s+(\S+)\s+IMPLEMENTATION\s*\./gi)].find((m) => !name || m[1].toLowerCase() === name.toLowerCase());
   let from = impl ? impl.index : 0;
-  let to = mask.length;
-  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from));
+  const endclass = /\bENDCLASS\s*\./i.exec(mask.slice(from));
+  let to = impl && endclass ? from + endclass.index : mask.length;
+  const init = /\bMETHOD\s+model_init\s*\./i.exec(mask.slice(from, to));
   if (init) {
     from += init.index + init[0].length;
     const end = /\bENDMETHOD\s*\./i.exec(mask.slice(from));
@@ -851,42 +892,77 @@ export function readSeeds(source, attributes) {
   const notes = [];
   // the 7.02 form of the rows: fields set on a work area, the work area
   // APPENDed to the table (or to a table field of an outer work area),
-  // CLEARed for the next row - kept as operands until the APPEND to the
-  // attribute says which fields, and so which types, they are
+  // CLEARed for the next row (one that is not keeps its fields, as ABAP
+  // does) - kept as operands until the APPEND to the attribute says which
+  // fields, and so which types, they are
   const work = new Map();
   const workArea = (name) => { if (!work.has(name)) work.set(name, {}); return work.get(name); };
+  // rows added one by one belong to what the app starts with in model_init,
+  // or in the method that fills the table - an event that adds a row does not
+  let method = 1;
+  const startsWith = (attr) => (attr.seeded ? attr.seeded === method : !!init);
+  // how many loops are open: what one adds is no row of literals
+  let loops = 0;
+  const looped = new Set();
+  const inLoop = (attr) => {
+    if (loops && !looped.has(attr)) { looped.add(attr); notes.push(`${attr.name}: a loop adds rows to it, they are left out`); }
+    return loops > 0;
+  };
   for (const st of statementsOf(mask, from, to)) {
     const text = mask.slice(st.start, st.end);
+    if (/^\s*METHOD\s/i.test(text)) { method += 1; loops = 0; continue; }
+    if (/^\s*(LOOP|DO|WHILE)\b/i.test(text)) { loops += 1; continue; }
+    if (/^\s*(ENDLOOP|ENDDO|ENDWHILE)\b/i.test(text)) { loops -= 1; continue; }
     const field = /^\s*(\w+)-(\w+)\s*=(?!=)/.exec(text);
     if (field && !byName.has(field[1].toLowerCase())) {
       workArea(field[1].toLowerCase())[field[2].toUpperCase()] = source.slice(st.start + field[0].length, st.end - 1);
       continue;
     }
-    const append = /^\s*APPEND\s+(\w+)\s+TO\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
+    // APPEND VALUE #( a = 1 ) TO t_rows, INSERT ... INTO TABLE t_rows
+    const added = /^\s*(?:APPEND\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+TO|INSERT\s+VALUE\s+(?:#|\w+)\s*(\([\s\S]*\))\s+INTO\s+TABLE)\s+(?:me->)?(\w+)\s*\.$/i.exec(text);
+    if (added) {
+      const attr = byName.get(added[3].toLowerCase());
+      if (attr && attr.type === 'table' && startsWith(attr) && !inLoop(attr)) {
+        const open = text.indexOf('(');
+        const abap = `VALUE #( ${source.slice(st.start + open, st.start + open + (added[1] || added[2]).length)} )`;
+        attr.rows.push(...(valueRows(maskSource(abap), abap, 0, abap.length, attr.fields, attr.name, notes) || []));
+      }
+      continue;
+    }
+    const append = /^\s*(?:APPEND\s+(\w+)\s+TO|INSERT\s+(\w+)\s+INTO\s+TABLE)\s+(?:me->)?(\w+)(?:-(\w+))?\s*\.$/i.exec(text);
     if (append) {
+      const insert = !append[1];
+      append.splice(1, 2, append[1] || append[2]);
       const row = workArea(append[1].toLowerCase());
       const target = append[2].toLowerCase();
       const attr = byName.get(target);
       if (attr && !append[3] && attr.type === 'table') {
-        if (!attr.appended) { attr.rows = []; attr.appended = true; }
-        attr.rows.push(workRow(row, attr.fields, attr.name, notes));
+        if ((startsWith(attr) || (!attr.seeded && !insert)) && !inLoop(attr)) attr.rows.push(workRow(row, attr.fields, attr.name, notes));
       } else if (!attr && append[3]) {
         const outer = workArea(target);
         const key = append[3].toUpperCase();
         if (!Array.isArray(outer[key])) outer[key] = [];
-        outer[key].push(row);
+        outer[key].push(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v])));
       }
-      work.set(append[1].toLowerCase(), {});
       continue;
     }
-    const clear = /^\s*CLEAR\s+(\w+)\s*\.$/i.exec(text);
-    if (clear && !byName.has(clear[1].toLowerCase())) { work.set(clear[1].toLowerCase(), {}); continue; }
-    const m = /^\s*(?:me->)?(\w+)\s*=(?!=)/.exec(text);
+    const clear = /^\s*CLEAR\b\s*:?([\w\s,-]+)\.$/i.exec(text);
+    if (clear) {
+      for (const [area, part] of clear[1].split(',').map((c) => c.trim().split('-'))) {
+        if (byName.has(area.toLowerCase())) continue;
+        if (part) delete workArea(area.toLowerCase())[part.toUpperCase()];
+        else work.set(area.toLowerCase(), {});
+      }
+      continue;
+    }
+    const m = /^\s*(?:me->|DATA\(\s*)?(\w+)(?:\s*\))?\s*=(?!=)/i.exec(text);
     if (!m) continue;
     const attr = byName.get(m[1].toLowerCase());
-    if (!attr || attr.seeded) continue;
     const valueAt = st.start + m[0].length;
     const valueEnd = st.end - 1;
+    // a work area filled in one go: ls_row = VALUE #( a = 1 b = `x` )
+    if (!attr) { work.set(m[1].toLowerCase(), operandsOf(mask, source, valueAt, valueEnd)); continue; }
+    if (attr.seeded) continue;
     if (attr.type !== 'table') {
       const v = seedValue(attr.type, source.slice(valueAt, valueEnd));
       if (v === undefined) notes.push(`${attr.name}: its value is not a literal, the sample value stays empty`);
@@ -895,10 +971,22 @@ export function readSeeds(source, attributes) {
       const rows = valueRows(mask, source, valueAt, valueEnd, attr.fields, attr.name, notes);
       if (rows) attr.rows = rows;
     }
-    attr.seeded = true;
+    attr.seeded = method;
   }
-  for (const a of attributes) { delete a.seeded; delete a.appended; }
+  for (const a of attributes) delete a.seeded;
   return notes;
+}
+
+// the operands of a VALUE #( a = 1 b = `x` ) by field, {} for any other ABAP
+function operandsOf(mask, source, from, to) {
+  const out = {};
+  const head = /^\s*VALUE\s+(?:#|\w+)\s*\(/i.exec(mask.slice(from, to));
+  if (!head) return out;
+  const close = closingParen(mask, from + head[0].length - 1, to);
+  const a = from + head[0].length;
+  const marks = [...mask.slice(a, close).matchAll(/\s(\w+)\s*=(?![=>])/g)].filter((m) => !/\([^)]*$/.test(flat(mask.slice(a, a + m.index))));
+  marks.forEach((m, i) => { out[m[1].toUpperCase()] = source.slice(a + m.index + m[0].length, i + 1 < marks.length ? a + marks[i + 1].index : close); });
+  return out;
 }
 
 // a work area of the 7.02 form (field -> operand, or -> the work areas
@@ -919,6 +1007,13 @@ function workRow(area, fields, where, notes) {
     else row[name] = v;
   }
   return row;
+}
+
+// a piece of the mask without the parentheses that are closed in it
+function flat(mask) {
+  let out = mask;
+  for (let was = ''; was !== out;) { was = out; out = out.replace(/\([^()]*\)/g, ''); }
+  return out;
 }
 
 // VALUE #( ( a = 1 b = `x` ) ( ... ) ) -> rows; a field that is itself a
@@ -962,8 +1057,9 @@ function valueRows(mask, source, from, to, fields, where, notes) {
         if (field && field.type === 'table') row[fieldName] = valueRows(mask, source, p, end, field.fields || [], `${where}-${fieldName}`, notes) || [];
         else notes.push(`${where}-${fieldName}: not a table field, its value is left out`);
       } else {
-        // the operand runs up to the next `name =` at this level or the end
-        const next = /\s\w+\s*=(?![=>])/.exec(mask.slice(p, b));
+        // the operand runs up to the next `name =` at this level - not one
+        // in the parentheses of a call - or the end
+        const next = [...mask.slice(p, b).matchAll(/\s\w+\s*=(?![=>])/g)].find((m) => !/\([^)]*$/.test(flat(mask.slice(p, p + m.index))));
         end = next ? p + next.index : b;
         if (field && field.type !== 'table') {
           const v = seedValue(field.type, source.slice(p, end));
@@ -986,19 +1082,21 @@ export function fromClass(source, base) {
   const src = String(source).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
   const chain = readViewChain(src);
   if (!chain.ok) throw new Error(chain.why);
-  if (chain.root.name !== 'View' || chain.root.ns !== 'mvc') throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
+  const { root } = chain;
+  // whatever prefix the class gave sap.ui.core.mvc - none, when it is the default
+  const viewNs = (root.attrs.find((a) => a.name === (root.ns ? `xmlns:${root.ns}` : 'xmlns')) || {}).text;
+  if (root.name !== 'View' || (root.ns !== 'mvc' && viewNs !== 'sap.ui.core.mvc')) throw new Error(`The chain builds ${chain.root.ns ? `${chain.root.ns}:` : ''}${chain.root.name}, not an mvc:View - the editor edits views (a popup or fragment is not one).`);
   const pub = readPublicSection(src);
   if (!pub) throw new Error('No class definition with a PUBLIC SECTION in this source.');
-  const nameM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(maskSource(src));
+  const masked = maskSource(src);
   const design = base;
-  design.className = nameM[1].toUpperCase();
+  design.className = appClass(masked)[1].toUpperCase();
   // the description is the abapGit sidecar's, which a .clas.abap does not carry
   design.description = '';
   design.attributes = pub.attributes;
-  // a class without inline declarations that declares its builder is
-  // the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
-  const masked = maskSource(src);
-  design.release = /\bDATA\s+\w+\s+TYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\bDATA\s*\(/i.test(masked) ? '702' : '';
+  // a class without inline declarations (and constructor expressions, and
+  // empty keys) that declares its builder is the 7.02 form (src/abap.js) - and stays 7.02 when it is generated anew
+  design.release = /\bDATA\b[^.]*\sTYPE\s+REF\s+TO\s+z2ui5_cl_ui5_view_builder\b/i.test(masked) && !/\b(?:DATA|FINAL)\s*\(|#\s*\(|\bEMPTY\s+KEY\b/i.test(masked) ? '702' : '';
   const seedNotes = readSeeds(src, design.attributes);
   const dropped = [];
   const raws = [];
@@ -1326,7 +1424,7 @@ export function problems(design) {
 // are: a name in a text is not the editor's to change
 function renameClass(source, className) {
   const mask = maskCode(source);
-  const defM = /\bCLASS\s+(\S+)\s+DEFINITION\b/i.exec(mask);
+  const defM = appClass(mask);
   if (!defM) return source;
   const from = defM[1].toLowerCase();
   const to = className.toLowerCase();

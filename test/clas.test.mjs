@@ -291,6 +291,36 @@ test('a view built on after an IF is refused, not half imported', () => {
   assert.throws(() => fromClass(src, createDesign()), /page->/);
 });
 
+test('a view another method builds on is refused, not opened without that part', () => {
+  const open = (main, more) => fromClass(appClass('', main, more), createDesign());
+  // handed to a helper: what the helper adds was not said, and `page` was gone from the class written back
+  for (const call of ['add_table( page ).', 'add_table( io_view = page mode = 1 ).', 'DATA(lo_box) = page.']) {
+    assert.throws(() => open(`${viewHead}
+    DATA(page) = view->ele( \`Page\` ).
+    ${call}
+    client->view_display( view->stringify( ) ).`), /built on elsewhere \(page in /, call);
+  }
+  // held in an attribute of the class
+  const attribute = viewHead.replace('DATA(view)', 'mo_view');
+  const show = '\n    add_table( ).\n    client->view_display( mo_view->stringify( ) ).';
+  for (const ref of ['mo_view', 'me->mo_view']) {
+    assert.throws(() => open(attribute + show, `  METHOD add_table.\n    ${ref}->tag( \`Table\` ).\n  ENDMETHOD.`), /built on elsewhere \(mo_view->/);
+  }
+  // another method's own variable of that name is not this one, a parameter of that name neither
+  assert.doesNotThrow(() => open(`${viewHead}\n    log( view = name ).\n    client->view_display( view->stringify( ) ).`, '  METHOD other.\n    view->tag( `X` ).\n  ENDMETHOD.'));
+  assert.doesNotThrow(() => open(attribute + show));
+});
+
+test('FINAL( ) declares the variable of a chain as DATA( ) does, and stays', () => {
+  const src = appClass('', `${viewHead.replace('DATA(view)', 'FINAL(view)')}
+    FINAL(page) = view->ele( \`Page\` ).
+    page->tag( \`Text\` ).
+    client->view_display( page->stringify( ) ).`);
+  assert.match(generateClassSource(fromClass(src, createDesign())), /^ {4}FINAL\(page\) = z2ui5_cl_ui5_view_builder=>factory\($/m);
+  const own = src.replace('page->stringify', 'view->stringify');
+  assert.match(generateClassSource(fromClass(own, createDesign())), /^ {4}FINAL\(view\) = z2ui5_cl_ui5_view_builder=>factory\($/m);
+});
+
 test('a new event goes into the CASE of the events, not into one nested in a branch, and WHEN A OR B handles both', () => {
   const onEvent = `  METHOD on_event.
     CASE client->get_event( ).
@@ -350,6 +380,11 @@ test('what cannot be read is refused with a reason', () => {
   assert.throws(() => fromClass(two + two, createDesign()), /more than one view/);
   assert.throws(() => fromClass(two.replace('tag( `Page`', 'tag( lv_name'), createDesign()), /not a literal/);
   assert.throws(() => fromClass(two.replace("ele( n = `View` ns = `mvc`", "ele( n = `FragmentDefinition` ns = `core`"), createDesign()), /not an mvc:View/);
+  // the reason names what stands in the way, in the words of the class
+  const why = (main) => readViewChain(`METHOD x. ${main} ENDMETHOD.`).why;
+  assert.match(why('client->view_display( z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->stringify( ) ).'), /part of another statement \(client->view_display\(/);
+  assert.match(why('DATA(xml) = z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->stringify( ).'), /rendered in the statement that builds it/);
+  assert.match(why('DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).\n" the title\nDATA(title) = `x`.\nview->ele( `View` ).'), /view-> after DATA\(title\) = `x`\./);
   const chain = readViewChain('METHOD x. DATA(v) = z2ui5_cl_ui5_view_builder=>factory( )->ele( `View` )->foo( ). ENDMETHOD.');
   assert.equal(chain.ok, false);
   assert.match(chain.why, /foo/);
@@ -450,6 +485,59 @@ ENDCLASS.`, attrs);
   assert.equal(attrs[1].value, '');
   assert.deepEqual(attrs[2].rows, [{ A: 'x', B: true }, { A: 'y' }, {}]);
   assert.deepEqual(notes, ['n: its value is not a literal, the sample value stays empty', 't_rows-A: not a literal, left empty']);
+});
+
+test('seeds: rows added one by one, work areas that keep their fields, no row of an event or a loop', () => {
+  const table = '    TYPES: BEGIN OF ty_s, a TYPE string, b TYPE i, END OF ty_s.\n    DATA t_rows TYPE STANDARD TABLE OF ty_s WITH EMPTY KEY.\n';
+  const read = (init, more = '') => {
+    const src = appClass(table, '', (init ? `  METHOD model_init.\n${init}\n  ENDMETHOD.\n` : '') + more);
+    const { attributes } = readPublicSection(src);
+    const notes = readSeeds(src, attributes);
+    return { rows: attributes[0].rows, notes };
+  };
+  assert.deepEqual(read('APPEND VALUE #( a = `1` b = 1 ) TO t_rows.\nINSERT VALUE ty_s( a = `2` ) INTO TABLE me->t_rows.'), { rows: [{ A: '1', B: '1' }, { A: '2' }], notes: [] });
+  // after the VALUE #( ): the first rows are not dropped for the added one
+  assert.deepEqual(read('t_rows = VALUE #( ( a = `1` ) ).\nls-a = `2`.\nAPPEND ls TO t_rows.').rows, [{ A: '1' }, { A: '2' }]);
+  // ABAP clears no work area on its own; INSERT adds as APPEND does, and VALUE fills one in one go
+  assert.deepEqual(read('ls-a = `1`.\nls-b = 1.\nAPPEND ls TO t_rows.\nls-b = 2.\nINSERT ls INTO TABLE t_rows.\nCLEAR: ls.\nls-b = 3.\nAPPEND ls TO t_rows.\nls = VALUE #( a = `4` ).\nAPPEND ls TO t_rows.').rows,
+    [{ A: '1', B: '1' }, { A: '1', B: '2' }, { B: '3' }, { A: '4' }]);
+  const loop = read('DO 3 TIMES.\n  APPEND VALUE #( b = 1 ) TO t_rows.\nENDDO.');
+  assert.deepEqual(loop, { rows: [], notes: ['t_rows: a loop adds rows to it, they are left out'] });
+  // what an event adds is not what the app starts with
+  const event = '  METHOD on_event.\n    APPEND VALUE #( a = `9` ) TO t_rows.\n    ls-a = `8`.\n    APPEND ls TO t_rows.\n  ENDMETHOD.\n';
+  assert.deepEqual(read('', `  METHOD on_init.\n    t_rows = VALUE #( ( a = \`1\` ) ).\n  ENDMETHOD.\n${event}`).rows, [{ A: '1' }]);
+  // a parameter of a call in a row is no field of the row
+  assert.deepEqual(read('t_rows = VALUE #( ( a = text( n = `x` b = 3 ) ) ( a = `q` b = 2 ) ).'), { rows: [{}, { A: 'q', B: '2' }], notes: ['t_rows-A: not a literal, left empty'] });
+});
+
+test('blanks in a VALUE of the public section stay, and 7.02 is told from a chained DATA: too', () => {
+  const pub = readPublicSection(appClass('    DATA  title   TYPE string\n      VALUE `a   b`   READ-ONLY.', ''));
+  assert.deepEqual(pub.attributes.map((a) => [a.name, a.value]), [['title', 'a   b']]);
+  const src = (data, pubs = '') => fromClass(appClass(pubs, `    ${data}\n${viewHead.replace('DATA(view)', 'view')}\n    client->view_display( view->stringify( ) ).`), createDesign()).release;
+  assert.equal(src('DATA: lv_x TYPE i,\n          view TYPE REF TO z2ui5_cl_ui5_view_builder.'), '702');
+  assert.equal(src('DATA view TYPE REF TO z2ui5_cl_ui5_view_builder.', '    DATA t TYPE STANDARD TABLE OF string WITH EMPTY KEY.'), '', '7.02 has no EMPTY KEY');
+});
+
+test('ABAP in capitals, me->client, and the view under another prefix are read as what they are', () => {
+  const src = appClass('    DATA NAME TYPE STRING.', `${viewHead.replace(' ).', '')}
+            )->TAG( N = \`Input\`
+                )->A( N = \`value\`  V = CLIENT->_BIND( NAME )
+                )->A( N = \`submit\` V = CLIENT->_EVENT( VAL = \`SAVE\` )
+            )->TAG( \`Text\`
+                )->A( N = \`text\` V = me->client->_bind( name ) ).
+    client->view_display( view->stringify( ) ).`);
+  const d = fromClass(src, createDesign());
+  assert.deepEqual(classReport().kept, []);
+  const [input, text] = d.root.aggs.content;
+  assert.deepEqual(input.props.value, text.props.text);
+  assert.equal(input.props.value.m, 'b');
+  assert.equal(input.events.submit, 'SAVE');
+  const root = (view) => fromClass(appClass('', `    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( )->${view} ).\n    client->view_display( view->stringify( ) ).`), createDesign());
+  for (const view of [
+    'ele( `mvc:View` )->a( n = `xmlns` v = `sap.m` )->a( n = `xmlns:mvc` v = `sap.ui.core.mvc` )->tag( `Button`',
+    'ele( `View` )->a( n = `xmlns` v = `sap.ui.core.mvc` )->a( n = `xmlns:m` v = `sap.m` )->tag( n = `Button` ns = `m`',
+  ]) assert.deepEqual(root(view).root.aggs.content.map((n) => n.type), ['Button'], view);
+  assert.throws(() => root('ele( `core:FragmentDefinition` )->a( n = `xmlns:core` v = `sap.ui.core` )->tag( `Button`'), /builds core:FragmentDefinition, not an mvc:View/);
 });
 
 test('where a class may come from', () => {
@@ -604,6 +692,36 @@ ${viewHead.replace(' ).', '')}
   assert.deepEqual(notes, ['the sample values of name, t_x, city show on the canvas only - model_init is the class\'s own, set them there']);
   assert.match(source, /\n {4}DATA city TYPE string\.\n/);
   assert.ok(!source.includes('Walldorf') && !source.includes('Grace'), 'no line of model_init is written');
+});
+
+test('a helper class in front of the app class, or announced there, is not the class that is opened', () => {
+  const app = appClass('    DATA name TYPE string.', `${viewHead.replace(' ).', '')}
+            )->tag( \`Input\`
+                )->a( n = \`value\` v = client->_bind( name ) ).
+    client->view_display( view->stringify( ) ).`, '  METHOD model_init.\n    name = `Jane`.\n  ENDMETHOD.');
+  const helper = `CLASS lcl_h DEFINITION.
+  PUBLIC SECTION.
+    DATA other TYPE string.
+    METHODS model_init.
+ENDCLASS.
+CLASS lcl_h IMPLEMENTATION.
+  METHOD model_init.
+    other = \`x\`.
+  ENDMETHOD.
+ENDCLASS.
+`;
+  for (const front of ['CLASS lcl_h DEFINITION DEFERRED.\n', helper]) {
+    const d = fromClass(front + app, createDesign());
+    assert.equal(d.className, 'ZCL_X');
+    assert.deepEqual(d.attributes.map((a) => [a.name, a.value]), [['name', 'Jane']]);
+    assert.deepEqual(classReport().kept, [], 'the binding found its attribute');
+    // an attribute and a name of the editor's go to the app class
+    d.className = 'ZCL_Y';
+    d.attributes.push({ name: 'added', type: 'string', value: '' });
+    const out = generateClassSource(d);
+    assert.ok(out.startsWith(front), 'the helper class stays as it was');
+    assert.match(out.slice(front.length), /CLASS zcl_y DEFINITION[\s\S]*DATA added TYPE string\.[\s\S]*CLASS zcl_y IMPLEMENTATION/);
+  }
 });
 
 test('the public section: a structure is one name and never its components, and every name the class declares is known', () => {
