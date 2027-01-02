@@ -8,7 +8,7 @@
 // routes every event to one handler that shows the event name.
 
 import { NAMESPACES, CONTROLS, getControl, splitType, dropAggOf } from './catalog.js';
-import { aggNames, newId, isDirectAgg } from './model.js';
+import { aggNames, newId, isDirectAgg, prefixFor } from './model.js';
 
 // as z2ui5_cl_ui5_util_context=>c_escape_xml( ) escapes: a line break or
 // a tab as a character reference - written as it is, XML attribute-value
@@ -150,33 +150,41 @@ export function parseXml(src) {
     if (src.startsWith('<?', lt) || src.startsWith('<!', lt)) { i = end(src.indexOf('>', lt), 1); continue; }
     if (src[lt + 1] === '/') {
       const gt = src.indexOf('>', lt);
-      if (gt < 0) throw new Error(`XML: unterminated closing tag at ${lt}`);
+      if (gt < 0) throw new Error(`XML: unterminated closing tag in line ${line(lt)}`);
       const name = src.slice(lt + 2, gt).trim();
       const top = stack.pop();
-      if (!top || top.name !== name) throw new Error(`XML: </${name}> does not close <${top ? top.name : '?'}>`);
+      if (top === root) throw new Error(`XML: </${name}> in line ${line(lt)} closes nothing`);
+      if (top.name !== name) throw new Error(`XML: </${name}> in line ${line(lt)} does not close <${top.name}> of line ${line(top.at)}`);
       i = gt + 1;
       continue;
     }
     const m = /^<([A-Za-z_][\w.:-]*)/.exec(src.slice(lt, lt + 200));
-    if (!m) throw new Error(`XML: unexpected "<" at ${lt}`);
+    if (!m) throw new Error(`XML: unexpected "<" in line ${line(lt)}`);
     const el = { name: m[1], attrs: {}, children: [] };
     let j = lt + m[0].length;
     const attrRe = /\s*([A-Za-z_][\w.:-]*)\s*=\s*("([^"]*)"|'([^']*)')|\s*(\/?)>/y;
     for (;;) {
       attrRe.lastIndex = j;
       const a = attrRe.exec(src);
-      if (!a) throw new Error(`XML: malformed tag <${el.name}> at ${lt}`);
+      if (!a) throw new Error(`XML: malformed tag <${el.name}> in line ${line(lt)}`);
       j = attrRe.lastIndex;
-      if (a[1]) { el.attrs[a[1]] = decode(a[3] !== undefined ? a[3] : a[4]); continue; }
+      // a line break or a tab written into the value is a space (XML's
+      // attribute-value normalization); as a character reference it stays
+      if (a[1]) { el.attrs[a[1]] = decode((a[3] !== undefined ? a[3] : a[4]).replace(/\r\n|[\n\r\t]/g, ' ')); continue; }
       stack[stack.length - 1].children.push(el);
-      if (a[5] !== '/') stack.push(el);
+      if (a[5] !== '/') { el.at = lt; stack.push(el); }
       break;
     }
     i = j;
   }
-  if (stack.length !== 1) throw new Error(`XML: <${stack[stack.length - 1].name}> is not closed`);
+  if (stack.length !== 1) throw new Error(`XML: <${stack[stack.length - 1].name}> of line ${line(stack[stack.length - 1].at)} is not closed`);
   if (root.children.length > 1) throw new Error(`XML: more than one root element (<${root.children[0].name}>, <${root.children[1].name}>)`);
   return root.children[0];
+
+  // the line of a position, for who has to find it in the text
+  function line(pos) {
+    return src.slice(0, pos).split('\n').length;
+  }
 
   function end(pos, len) {
     if (pos < 0) throw new Error('XML: unterminated markup');
@@ -190,21 +198,19 @@ export function parseXml(src) {
 // writes - {/NAME} on an attribute of the design, {FIELD} inside a bound
 // list - becomes that binding; any other binding stays a raw expression.
 // Event handlers, ids and core:require are dropped - they name controller
-// methods abap2UI5 does not have. Any other prefixed attribute (custom
+// methods abap2UI5 does not have - except the handler this module writes,
+// `.onEvent('NAME')`: that is the event NAME, in an XML the editor exported
+// and in a view read out of a class. Any other prefixed attribute (custom
 // data: app:foo) is kept as a property of that name, its namespace
 // declared with the View. What was dropped or could not be resolved is
 // listed in the report (`importReport( )`), so the designer can say so and
-// offer to create the attributes. With `options.events` a handler in the
-// preview flavour this module writes, `.onEvent('NAME')`, is the event
-// NAME instead - what a view read out of a class carries;
-// `options.onNode(el, node)` sees every element with the node it became,
+// offer to create the attributes. `options.events` says the view was read
+// out of a class: its events are all written that way, and nothing else is
+// taken for a handler; `options.onNode(el, node)` sees every element with the node it became,
 // `options.skipAttrs` names attributes the caller reads there itself.
 export function fromXml(src, base, options = {}) {
   const doc = parseXml(src);
   if (!doc) throw new Error('XML: empty document');
-  const uriToPrefix = {};
-  for (const [p, uri] of Object.entries(NAMESPACES)) uriToPrefix[uri] = p;
-  const extraNs = {};
   const report = { handlers: [], ids: 0, unresolved: [], expressions: 0, unknown: [], attributes: [] };
   const skipAttrs = new Set(options.skipAttrs || []);
   const attrs = new Map((base.attributes || []).map((a) => [a.name.toUpperCase(), a]));
@@ -231,10 +237,13 @@ export function fromXml(src, base, options = {}) {
     }
   }
   for (const ch of doc.children) {
-    const node = convert(ch, scope0, null);
-    if (node) design.root.aggs.content.push(node);
+    // <mvc:content>, the View's one aggregation the design has, written
+    // with its tag: its children are the View's
+    const scope = nsScope(scope0, ch);
+    const [ns, local] = qname(ch.name, scope);
+    const inContent = ns === 'mvc' && local === 'content';
+    for (const el of inContent ? ch.children : [ch]) design.root.aggs.content.push(convert(el, inContent ? scope : scope0, null));
   }
-  design.namespaces = extraNs;
   lastReport = report;
   return design;
 
@@ -281,16 +290,10 @@ export function fromXml(src, base, options = {}) {
   }
 
   // the prefix a namespace URI has in the design: the catalogue's, else
-  // the one the view gave it, made unique
+  // the one the view gave it, or one made from the URI where the view
+  // declares it as the default - made unique
   function canonOf(p, uri) {
-    let canon = uriToPrefix[uri];
-    if (canon === undefined) {
-      canon = p || uri.split('.').pop();
-      while (canon in NAMESPACES || (extraNs[canon] && extraNs[canon] !== uri)) canon += '_';
-      extraNs[canon] = uri;
-      uriToPrefix[uri] = canon;
-    }
-    return canon;
+    return prefixFor(design, uri, p);
   }
 
   // rowTable: the table attribute whose rows the enclosing list repeats
@@ -317,23 +320,27 @@ export function fromXml(src, base, options = {}) {
         k = `${canon}:${aLocal}`;
       }
       if (k === 'id') { report.ids += 1; continue; }
-      const named = options.events && /^\.onEvent\('([A-Z0-9_]+)'\)$/.exec(v);
+      const named = /^\.onEvent\('([A-Z0-9_]+)'\)$/.exec(v);
       if (named) { node.events[k] = named[1]; continue; }
       // A controller's handler has no place in an abap2UI5 view: the value
       // of an event - and, where the catalogue does not know the attribute,
       // a value shaped like one (.onPress, .util.fmt(1)). A property's text
       // that starts with a dot (".NET export") is text; and a view read
-      // from a class has its events written as .onEvent( ), nothing else
+      // from a class has its events written as .onEvent( ), nothing else.
+      // A handler is also named without the dot (updateFinished="onDone",
+      // "Util.handleDone($event)"); custom data (app:key) is never one
       const isEvent = c && c.events && c.events.includes(k);
       const isProp = c && c.props && c.props[k];
-      if (isEvent || (!isProp && !options.events && /^\s*\.[A-Za-z_$][\w$.]*\s*(\(.*\))?\s*$/s.test(v))) { report.handlers.push(`${local}.${k}`); continue; }
+      if (isEvent || (!isProp && !options.events && !k.includes(':') && HANDLER.test(v))) { report.handlers.push(`${local}.${k}`); continue; }
       node.props[k] = isBinding(v) ? bindingValue(v, k, bindable.includes(k), rowTable) : { m: 's', v: unescapeBindingLiteral(v) };
     }
     if (el.text && c && c.props && c.props.text && !node.props.text) node.props.text = { m: 's', v: el.text };
     else if (el.text) report.attributes.push(`${local} text content`);
-    // the rows a bound aggregation repeats, for the template inside it
+    // the rows a bound aggregation repeats, for the template inside it - or
+    // inside the one that holds its templates (the columns of a grid table)
     const tableOf = (agg) => {
-      const b = node.props[agg];
+      const def = c && c.aggs && c.aggs[agg];
+      const b = node.props[(def && def.templateFor) || agg];
       if (b && b.m === 'b') {
         const a = attrs.get(b.v.toUpperCase());
         if (a && a.type === 'table') return a;
@@ -368,6 +375,10 @@ export function fromXml(src, base, options = {}) {
   }
 }
 
+// a value that names a controller's method: with a leading dot, or called
+// the way UI5 code calls them
+const HANDLER = /^\s*(\.[A-Za-z_$][\w$.]*|([A-Za-z_$][\w$]*\.)*(on|handle)[A-Z][\w$]*)\s*(\(.*\))?\s*$/s;
+
 let lastReport = null;
 
 // Does fromXml( ) keep an attribute of namespace `uri` named `local` as a
@@ -385,8 +396,9 @@ export function importReport() {
 }
 
 function isBinding(v) {
-  // a brace that is not escaped
-  return /(^|[^\\])\{/.test(v);
+  // a brace that is not escaped - a backslash before it may itself be one
+  // that is: C:\\{/NAME} is C:\ and a binding
+  return v.replace(/\\[\\{}]/g, '').includes('{');
 }
 
 function unescapeBindingLiteral(s) {
