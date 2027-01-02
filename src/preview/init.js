@@ -36,6 +36,9 @@ sap.ui.define([
   // the control the last click picked, until the designer has answered: it
   // is under the pointer, and nothing scrolls to it
   var justClicked = null;
+  // the next view shows another selection than this one (a control just
+  // inserted): it is scrolled to
+  var reveal = false;
 
   var PreviewController = Controller.extend('designer.PreviewController', {
     // every event of the view lands here: a toast, as on_event's would
@@ -173,6 +176,9 @@ sap.ui.define([
     var el = domOf(selected);
     if (!el || mode !== 'design') { tools.style.display = 'none'; return; }
     var r = el.getBoundingClientRect();
+    // scrolled off the canvas, or in the page without a place on it: a
+    // toolbar at the edge would sit on another control
+    if (!el.getClientRects().length || r.bottom < 0 || r.top > window.innerHeight) { tools.style.display = 'none'; return; }
     tools.firstChild.textContent = selectedLabel;
     tools.style.display = 'flex';
     var top = r.top - tools.offsetHeight - 4;
@@ -182,9 +188,30 @@ sap.ui.define([
   }
   window.addEventListener('scroll', function () {
     if (tools) placeTools();
-    post({ type: 'scroll' });
+    if (!keeping) post({ type: 'scroll' });
   }, true);
   window.addEventListener('resize', function () { if (tools) placeTools(); });
+
+  // A render is a new view, and a new view starts at its top: what was
+  // scrolled in the old one is scrolled there again, or every letter typed
+  // for a control further down would take it off the screen
+  var keeping = false; // the designer hears of no scrolling meanwhile
+  function scrolled() {
+    var out = [];
+    var all = document.querySelectorAll('html, body, #content, #content *');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].scrollTop || all[i].scrollLeft) out.push({ el: all[i], id: anyView(all[i].id), top: all[i].scrollTop, left: all[i].scrollLeft });
+    }
+    return out;
+  }
+  function scrollAgain(list) {
+    list.forEach(function (s) {
+      var el = document.documentElement.contains(s.el) ? s.el : s.id && document.getElementById(thisView(s.id));
+      if (!el) return;
+      if (el.scrollTop !== s.top) el.scrollTop = s.top;
+      if (el.scrollLeft !== s.left) el.scrollLeft = s.left;
+    });
+  }
 
   // Every render ends - in a view on the canvas, or in an error the
   // designer shows - and releases the next one. Whatever throws on the way
@@ -242,18 +269,29 @@ sap.ui.define([
       try {
         sandboxSafeUploader();
         v.setModel(new JSONModel(msg.model));
+        var places = scrolled();
+        keeping = true;
         destroyView(view);
         view = v;
         lastXml = msg.xml;
+        // before the browser paints it, so nothing jumps
+        v.addEventDelegate({ onAfterRendering: function () { if (keeping && view === v) scrollAgain(places); } });
         v.placeAt('content');
         showError('');
         post({ type: 'rendered' });
-        setTimeout(function () { highlight(false); }, 50);
+        setTimeout(function () {
+          if (view !== v) return;
+          scrollAgain(places);
+          highlight(reveal);
+          reveal = false;
+          setTimeout(function () { if (view === v) keeping = false; }, 50);
+        }, 50);
       } catch (err) {
         // the old view is gone or half replaced: say so, the next edit
         // renders anew
         // the new view goes; the old one, when it is still the one on
         // screen, stays the current view
+        keeping = false;
         destroyView(v);
         if (view === v || (view && view.bIsDestroyed)) view = null;
         lastXml = null;
@@ -348,6 +386,7 @@ sap.ui.define([
       describe(msg);
     } else if (msg.type === 'render') {
       mode = msg.mode || mode;
+      if ((msg.selected || null) !== selected) reveal = true;
       selected = msg.selected || null;
       also = msg.also || [];
       empty = msg.empty || [];
@@ -361,6 +400,7 @@ sap.ui.define([
       selected = msg.selected;
       also = msg.also || [];
       selectedLabel = msg.label || '';
+      if (!inView && !domOf(selected)) reveal = true; // back by Undo: in the next view
       highlight(!inView);
     } else if (msg.type === 'dragover' || msg.type === 'dragleave' || msg.type === 'drop') {
       dragAt(msg);

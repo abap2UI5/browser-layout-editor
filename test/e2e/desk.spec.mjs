@@ -222,6 +222,41 @@ test('@render in a bound table the row under the pointer is marked, selected and
   }
 });
 
+test('@render an edit keeps the canvas where it is scrolled, a control added below is scrolled to, and the toolbar goes with its control', async ({ designer: page }) => {
+  await showPage(page, [['VBox', {}, { items: Array.from({ length: 60 }, (_, i) => ['Input', { value: `${i}` }]) }], ['Button', { text: 'End' }]]);
+  const inputs = await nodeIds(page, 'Input');
+  const [end] = await nodeIds(page, 'Button');
+  const tools = preview(page).locator('#dsg-tools');
+  const select = (id) => page.evaluate((i) => window.designer.select(i), id);
+  const top = (id) => control(page, id).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await select(end);
+  await expect(control(page, end)).toBeInViewport();
+  const before = await top(end);
+  // typed over the canvas: the view renders with every letter, and neither
+  // the control nor the field over it goes
+  await control(page, end).dblclick();
+  const field = page.locator('.inline-edit');
+  await expect(field).toHaveValue('End');
+  for (const text of ['End 1', 'End 12']) {
+    await field.fill(text);
+    await expect(control(page, end)).toContainText(text);
+    await page.waitForTimeout(200);
+    expect(Math.abs(await top(end) - before)).toBeLessThan(2);
+    await expect(field).toBeVisible();
+  }
+  await page.keyboard.press('Enter');
+  // the toolbar of a control scrolled off the canvas is not at its edge
+  await select(inputs[0]);
+  await expect(tools).toBeVisible();
+  await control(page, end).scrollIntoViewIfNeeded();
+  await expect(tools).toBeHidden();
+  // the control a commit inserts and selects comes into view
+  await control(page, inputs[0]).scrollIntoViewIfNeeded();
+  await page.evaluate((id) => window.designer.addControl('CheckBox', id), end);
+  await expect.poll(async () => (await nodeIds(page, 'CheckBox')).length).toBe(1);
+  await expect(control(page, (await nodeIds(page, 'CheckBox'))[0])).toBeInViewport();
+});
+
 test('Tablet is 820px to the view: fitted into a narrower pane, and the bar says so', async ({ designer: page }) => {
   const note = page.locator('#fitNote');
   await expect(note).toBeHidden();
