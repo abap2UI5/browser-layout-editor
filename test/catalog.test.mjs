@@ -60,6 +60,13 @@ test('an open aggregation is one UI5 takes any control in', () => {
   }
 });
 
+// UI5 documents it as not supported there: it is ignored, with a warning
+test('a date range gets its format from displayFormat, the one UI5 reads', () => {
+  const c = CONTROLS.DateRangeSelection;
+  assert.ok(!c.props.valueFormat);
+  assert.deepEqual(c.init.props, { displayFormat: 'yyyy-MM-dd' });
+});
+
 test('a form title goes into a form, and nowhere a control is asked for', () => {
   // sap.ui.core.Title is an element, not a control: a VBox with one fails
   const homes = Object.entries(CONTROLS).flatMap(([key, c]) => Object.keys(c.aggs || {}).filter((a) => accepts(key, a, 'core:Title')).map((a) => `${key}.${a}`));

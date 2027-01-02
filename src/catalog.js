@@ -452,7 +452,10 @@ export const CONTROLS = {
   Token: { category: 'Parts', props: { key: str, text: str, editable: bool, selected: bool }, events: ['press', 'delete'], init: { props: { text: 'Token' } } },
   DatePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd' } } },
   DateTimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd HH:mm:ss' } } },
-  DateRangeSelection: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, delimiter: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'yyyy-MM-dd' } } },
+  // no valueFormat: UI5 inherits it from the DatePicker and ignores it with a
+  // warning - the value reads as displayFormat says, without one in the
+  // user's locale, which the backend cannot parse
+  DateRangeSelection: { input: 'value', category: 'Input', props: { value: str, displayFormat: str, delimiter: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { displayFormat: 'yyyy-MM-dd' } } },
   MaskInput: { input: 'value', category: 'Input', props: { value: str, mask: str, placeholderSymbol: { type: 'string', hint: 'one character', sample: '_' }, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { mask: '999-999', placeholderSymbol: '_' } } },
   FeedInput: { input: 'value', category: 'Input', props: { value: str, placeholder: str, icon: icon, showIcon: bool, enabled: bool, visible: bool }, events: ['post'] },
   TimePicker: { input: 'value', category: 'Input', props: { value: str, valueFormat: str, displayFormat: str, placeholder: str, enabled: bool, editable: bool, width: size, visible: bool }, events: ['change'], init: { props: { valueFormat: 'HH:mm:ss' } } },
