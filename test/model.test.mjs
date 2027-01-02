@@ -205,6 +205,27 @@ test('an attribute named in an expression is used, and renamed with it', () => {
   assert.equal(text.props.text.v, '{= ${/TITLE} || ${/NAMES} }');
 });
 
+test('a renamed field is renamed in the bindings and the expressions of its rows, and nowhere else', async () => {
+  const { renameField } = await import('../src/model.js');
+  const d = createDesign();
+  d.attributes = [table('t', ['STATUS', 'STATUS2'], [{ STATUS: 'a', STATUS2: 'b' }]), table('other', ['STATUS'], [{ STATUS: 'c' }])];
+  const [lt, lo] = ['t', 'other'].map((name) => {
+    const list = createNode('List');
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, 'items', name);
+    return list.aggs.items[0];
+  });
+  const expression = "STATUS {= ${STATUS} === 'STATUS' } {STATUS2} {path: 'STATUS', formatter: '.f'} {parts: ['STATUS2', 'STATUS']} {/STATUS}";
+  lt.props.info = { m: 'x', v: expression };
+  lo.props.info = { m: 'x', v: expression };
+  renameField(d, 0, [], 0, 'STATE');
+  assert.equal(lt.props.title.v, 'STATE');
+  assert.equal(lt.props.info.v, "STATUS {= ${STATE} === 'STATUS' } {STATUS2} {path: 'STATE', formatter: '.f'} {parts: ['STATUS2', 'STATE']} {/STATUS}");
+  assert.equal(lo.props.title.v, 'STATUS');
+  assert.equal(lo.props.info.v, expression);
+  assert.deepEqual(d.attributes[0].rows, [{ STATUS2: 'b', STATE: 'a' }]);
+});
+
 test('an attribute may not take the name of a method of the class', () => {
   const d = createDesign();
   d.attributes = [{ name: 'on_event', type: 'string', value: '' }];

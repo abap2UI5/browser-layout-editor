@@ -810,6 +810,40 @@ export function renameAttribute(design, from, to) {
   });
 }
 
+// rename a field - of the table `design.attributes[idx]`, or of a table
+// field `fieldPath` down - in its rows, in every binding that names it in
+// that context, and in the expressions that do
+export function renameField(design, idx, fieldPath, fi, to) {
+  const at = design.attributes[idx];
+  const list = fieldPath.reduce((fields, name) => fields.find((f) => f.name === name).fields, at.fields);
+  const from = list[fi].name;
+  list[fi].name = to;
+  const renameRows = (rows, depth) => {
+    for (const r of rows || []) {
+      if (depth === fieldPath.length) { if (from in r) { r[to] = r[from]; delete r[from]; } } else renameRows(r[fieldPath[depth]], depth + 1);
+    }
+  };
+  renameRows(at.rows, 0);
+  // the field as a path relative to the row: {NAME}, ${NAME}, path:'NAME'
+  // and the entries of parts:[ ] - not the same word in a text
+  const path = new RegExp(`(\\{\\s*|\\bpath["']?\\s*:\\s*["'])${from}(?!\\w)`, 'g');
+  const part = new RegExp(`(["'])${from}(?!\\w)`, 'g');
+  walk(design.root, (n) => {
+    const ctx = rowContext(design, n.id);
+    const inRow = !!ctx && ctx.fields === list;
+    for (const v of Object.values(n.props || {})) {
+      if (!v) continue;
+      if (inRow && v.m === 'f' && v.v === from) v.v = to;
+      if (inRow && v.m === 'x' && typeof v.v === 'string') {
+        v.v = v.v.replace(path, (m, before) => before + to)
+          .replace(/\bparts["']?\s*:\s*\[[^\]]*\]/g, (parts) => parts.replace(part, (m, quote) => quote + to));
+      }
+      if (v.m === 'b' && v.v === at.name && v.arr === from && !fieldPath.length) v.arr = to;
+    }
+    return true;
+  });
+}
+
 // ------------------------------------------------------------- validation
 
 // the names the generated class uses itself - its methods included: an
