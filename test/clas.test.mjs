@@ -365,6 +365,55 @@ test('a new event goes into the CASE of the events, not into one nested in a bra
   assert.match(out, /ENDCASE\.\n {6}WHEN `DELETE`\.\n.*\n {6}WHEN OTHERS\.\n {4}ENDCASE\./);
 });
 
+// a class whose view raises SAVE, its on_event as given; `edit` adds a
+// button that raises GO
+const eventClass = (onEvent) => appClass('', `${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->tag( \`Button\`
+                    )->a( n = \`press\` v = client->_event( \`SAVE\` ) ).
+    client->view_display( view->stringify( ) ).`, `  METHOD on_event.
+${onEvent}
+  ENDMETHOD.`);
+const onEventOf = (source) => source.slice(source.indexOf('  METHOD on_event.'));
+const withGo = (src) => {
+  const d = fromClass(src, createDesign());
+  const b = createNode('Button');
+  b.events.press = 'GO';
+  insertNode(d, b, d.root.aggs.content[0].id);
+  return classSource(d);
+};
+
+test('an event the opened class raises itself gets no branch: WHEN OTHERS or an IF handles it', () => {
+  for (const body of [
+    '    CASE client->get_event( ).\n      WHEN OTHERS.\n        handle( client->get_event( ) ).\n    ENDCASE.',
+    '    IF client->get_event( ) = `SAVE`.\n      save( ).\n    ENDIF.',
+  ]) {
+    const src = eventClass(body);
+    const { source, notes } = classSource(fromClass(src, createDesign()));
+    assert.equal(onEventOf(source), onEventOf(src));
+    assert.deepEqual(notes, []);
+  }
+});
+
+test('a new event gets its branch whatever else says CASE, WHEN or check_on_event', () => {
+  const branch = '      WHEN `GO`.\n        client->message_toast_display( `GO - implement me in on_event` ).\n';
+  const cases = (body, before = '') => `${before}    CASE client->get_event( ).\n      WHEN \`SAVE\`.\n${body}    ENDCASE.`;
+  for (const src of [
+    // the word CASE inside other statements
+    cases('        TRANSLATE name TO UPPER CASE.\n        FIND `a` IN name IGNORING CASE.\n'),
+    // a WHEN of another CASE, and a comment, handle no event
+    cases('', '    CASE name.\n      WHEN `GO`.\n        RETURN.\n    ENDCASE.\n'),
+    cases('', '*   IF client->check_on_event( `GO` ).\n'),
+  ]) {
+    const { source, notes } = withGo(eventClass(src));
+    assert.equal(onEventOf(source), onEventOf(eventClass(src.replace(/ {4}ENDCASE\.$/, `${branch}$&`))));
+    assert.deepEqual(notes, []);
+  }
+  // all on one line: the branch stands in the CASE, not in front of it
+  const { source } = withGo(eventClass('    CASE client->get_event( ). WHEN `SAVE`. save( ). ENDCASE.'));
+  assert.match(source, /CASE client->get_event\( \)\. WHEN `SAVE`\. save\( \)\.\n +WHEN `GO`\.\n.*\n +ENDCASE\.\n/);
+});
+
 test('public attributes: a comma in a literal, VALUE with READ-ONLY, => in a seed row', () => {
   const pub = readPublicSection(appClass("    DATA city TYPE string VALUE `Walldorf, DE`.\n    DATA cnt TYPE i VALUE 5 READ-ONLY.", ''));
   assert.deepEqual(pub.attributes.map((a) => [a.name, a.value]), [['city', 'Walldorf, DE'], ['cnt', '5']]);
@@ -894,6 +943,18 @@ const selfNaming = () => {
     .replace('      view_display( ).\n', '      view_display( ).\n      DATA(lo_copy) = NEW zcl_self( ). " zcl_self, again\n      DATA(lv_name) = zcl_self=>c_name.\n');
 };
 
+test('a view longer than a system up to 7.40 takes in one statement is said', () => {
+  const said = (release, controls) => {
+    const d = createDesign();
+    d.release = release;
+    for (let i = 0; i < controls; i++) insertNode(d, createNode('Text', { props: { text: `text ${i} `.repeat(8) } }), d.root.aggs.content[0].id);
+    return problems(d).filter((p) => /one ABAP statement/.test(p.text)).map((p) => p.level);
+  };
+  assert.deepEqual(said('', 300), ['warning']);
+  assert.deepEqual(said('702', 300), ['error']);
+  assert.deepEqual(said('702', 240), [], 'its indentation does not count');
+});
+
 test('a class renamed in the editor is renamed wherever it names itself - not in a text, not in a comment', () => {
   const src = selfNaming();
   assert.ok(src.includes('NEW zcl_self( )') && src.includes('zcl_self=>c_name'), src);
@@ -921,6 +982,30 @@ test('a table renamed or added in an opened class declares no type the class has
   assert.ok(written.notes.some((n) => /^t_rows, title: the class declares them/.test(n)), JSON.stringify(written.notes));
   assert.deepEqual(problems(e).filter((p) => /declares/.test(p.text)).map((p) => [p.level, p.text.split(':')[0]]), [['warning', 't_rows'], ['warning', 'title']]);
   assert.ok(!/city/i.test(written.source), 'the declaration stays the class\'s');
+});
+
+test('an attribute renamed or removed that the opened class\'s own code uses is said', () => {
+  const gen = createDesign();
+  gen.attributes = [{ name: 'title', type: 'string', value: 'Hello' }, { name: 'plain', type: 'string', value: '' }];
+  gen.root.aggs.content[0].props.title = { m: 'b', v: 'title' };
+  const src = generateClass(gen);
+  const said = (edit) => {
+    const d = fromClass(src, createDesign());
+    edit(d);
+    const { notes } = classSource(d);
+    return [notes, problems(d).map((p) => p.text)].map((list) => list.filter((t) => /its code uses it/.test(t)).map((t) => t.split(':')[0]));
+  };
+  const rename = (from, to) => (d) => { renameAttribute(d, from, to); d.attributes.find((a) => a.name === from).name = to; };
+  assert.deepEqual(said(() => {}), [[], []]);
+  assert.deepEqual(said(rename('title', 'head')), [['title'], ['title']], 'model_init seeds title');
+  assert.deepEqual(said(rename('plain', 'other')), [[], []], 'nothing in the class uses plain');
+});
+
+test('an attribute added under a name the opened class declares with a type the Data tab has not is said', () => {
+  const d = fromClass(selfNaming().replace('  PROTECTED SECTION.', '    DATA mo_ref TYPE REF TO object.\n\n  PROTECTED SECTION.'), createDesign());
+  d.attributes.push({ name: 'mo_ref', type: 'string', value: '' });
+  assert.deepEqual(problems(d).filter((p) => /the class declares it/.test(p.text)).map((p) => p.text.split(':')[0]), ['mo_ref']);
+  assert.ok(!/DATA mo_ref TYPE string/.test(classSource(d).source));
 });
 
 test('a duplicated control of an opened class keeps its ABAP - all but the id a view has once', () => {
