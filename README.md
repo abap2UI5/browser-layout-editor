@@ -130,7 +130,8 @@ Also in the editor:
   refuses to keep it, the editor says so; when another tab of the editor
   saves over it, too, with a button to load that one). *Save as draft*
   (Ctrl+S) keeps it there under its class name, next to others; *Drafts…*
-  lists those, and what New, Open or Import replaced. **Copy share
+  lists those, and what New, Open or Import replaced or this tab saved over
+  from another one. **Copy share
   link** puts the whole design into a URL - open it anywhere, the editor
   loads it (a link of more than 8 kB says so: some chats and mail cut it).
 - **Undo/redo** with Ctrl+Z and Ctrl+Shift+Z - each step brings back the

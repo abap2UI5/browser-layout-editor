@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.location ??= new URL('http://127.0.0.1:8080/index.html');
-const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, readPrefs, state, commit, replaceDesign, flushPersist, loadDesign, recentDesigns, libraryDesigns, saveToLibrary } = await import('../src/ui/store.js');
+const { isLinkableUi5, isLinkablePlayground, loadPrefs, savePrefs, canvasUi5, designToLink, designFromLink, DAMAGED_LINK, readPrefs, state, commit, undo, replaceDesign, flushPersist, loadDesign, recentDesigns, libraryDesigns, saveToLibrary } = await import('../src/ui/store.js');
 const { STARTERS } = await import('../src/starters.js');
 const { toBase64Url, deflate } = await import('../src/handoff.js');
 
@@ -163,6 +163,24 @@ test('looking through the templates does not push the user\'s designs out of Rec
   describe('from a template');
   replaceDesign(template('form'), { template: true });
   assert.deepEqual(recent(), ['from a template', 'my work']);
+}));
+
+test('work on a design that Undo went back past is under Recent once an edit ends the redo', () => withStore(({ describe, recent }) => {
+  describe('mine');
+  replaceDesign(template('table'), { template: true });
+  describe('half an hour');
+  describe('an hour of work');
+  for (let i = 0; i < 3; i++) undo();
+  assert.equal(state.design.description, 'mine');
+  // Redo still has it
+  assert.deepEqual(recent(), ['mine']);
+  describe('mine, edited on');
+  assert.deepEqual(recent(), ['an hour of work', 'mine']);
+  // within one design an edit after Undo is as ever
+  describe('a step');
+  undo();
+  describe('another step');
+  assert.deepEqual(recent(), ['an hour of work', 'mine']);
 }));
 
 test('the design of another tab this one overwrites is under Recent', () => withStore(({ store, describe, open, recent }) => {

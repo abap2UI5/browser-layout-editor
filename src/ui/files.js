@@ -57,7 +57,7 @@ export function recentDialog() {
           },
         }, '✕'))))
         : h('p', { class: 'hint', text: 'Nothing yet - Save as draft (File, or Ctrl+S) keeps the open design here under its class name.' }),
-      h('h3', { class: 'dlg-sub', text: 'Recent - replaced by New, Open, Import or a link' }),
+      h('h3', { class: 'dlg-sub', text: 'Recent - replaced by New, Open, Import, a link or another tab' }),
       recent.length
         ? h('div', { class: 'starters' }, recent.map((r) => card(r, 'Back to')))
         : h('p', { class: 'hint', text: 'Nothing yet - a design lands here when New, Open, Import or a shared link replaces it.' }));

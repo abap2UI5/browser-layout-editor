@@ -63,6 +63,14 @@ test('clicking a line of the class selects its control', async ({ designer: page
   await expect(page.locator('#crumbs .cur')).toHaveText('SimpleForm');
 });
 
+test('Shift+click on a line of the class adds its control to the selection', async ({ designer: page }) => {
+  const ids = await page.evaluate(() => [...new Set([...document.querySelectorAll('#code [data-node]')].map((el) => el.dataset.node))]);
+  await page.locator(`#code [data-node="${ids[2]}"]`).first().click();
+  await page.locator(`#code [data-node="${ids[4]}"]`).first().click({ modifiers: ['Shift'] });
+  expect(await page.evaluate(() => [...window.designer.state.also, window.designer.state.selected])).toEqual([ids[2], ids[4]]);
+  expect(await page.evaluate(() => String(getSelection()))).toBe('');
+});
+
 test('the toolbar on the selected control deletes it', async ({ designer: page }) => {
   const before = (await nodeIds(page, 'Switch')).length;
   await preview(page).locator('[id*="--n"][role="switch"]').first().click();

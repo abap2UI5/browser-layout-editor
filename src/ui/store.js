@@ -338,7 +338,7 @@ export function commit(fn, opts = {}) {
     if (state.undo.length > 200) state.undo.shift();
   }
   state.lastMergeKey = opts.mergeKey || null;
-  state.redo = [];
+  dropRedo();
   if (typeof next === 'string') { state.selected = next; state.also = []; }
   state.rev += 1;
   snap = { rev: state.rev, json: after };
@@ -407,6 +407,19 @@ function rememberRecent(d, instead) {
   return null;
 }
 
+// An edit ends what Redo could bring back. A whole design among it - Undo
+// went back past the one that had been opened - is no step but the work on
+// that design: its last state goes to Recent
+function dropRedo() {
+  const seen = new Set([state.doc]);
+  for (const r of state.redo) {
+    if (seen.has(r.doc)) continue;
+    seen.add(r.doc);
+    rememberRecent(JSON.parse(r.json));
+  }
+  state.redo = [];
+}
+
 let docs = 0;
 // true when the design was replaced - in Try it is not, and whoever asked
 // must not say it was. `opts.template`: `d` is a template as it came
@@ -415,7 +428,7 @@ export function replaceDesign(d, opts = {}) {
   if (opts.template) untouched.add(JSON.stringify(d));
   rememberRecent(state.design);
   state.undo.push(step());
-  state.redo = [];
+  dropRedo();
   state.design = d;
   docs += 1;
   state.doc = docs;

@@ -259,7 +259,12 @@ function wire() {
       if (state.panel === 'layers') renderLayers();
     };
   }
-  // a click on a line of the class selects the control it writes
+  // a click on a line of the class selects the control it writes; Shift adds
+  // it to the selection, instead of the browser's text from the last click
+  // to here - text that is selected already still grows
+  $('#code').addEventListener('mousedown', (e) => {
+    if (e.shiftKey && e.target.closest('.ln[data-node]') && !getSelection().toString()) e.preventDefault();
+  });
   $('#code').addEventListener('click', (e) => {
     const ln = e.target.closest('.ln[data-node]');
     if (ln && !getSelection().toString()) select(ln.dataset.node, { fromCode: true, extend: e.ctrlKey || e.metaKey || e.shiftKey });
