@@ -1376,7 +1376,8 @@ function changedDeclarations(design) {
 function takenNames(design) {
   const { source, declared } = design.abap;
   const mask = maskSource(source);
-  const definition = (/\bCLASS\s+\S+\s+DEFINITION\b[\s\S]*?\bENDCLASS\b/i.exec(mask) || [''])[0];
+  const def = appClass(mask);
+  const definition = def ? (/^[\s\S]*?\bENDCLASS\b/i.exec(mask.slice(def.index)) || [''])[0] : '';
   const taken = new Set();
   // a component between BEGIN OF and END OF is its structure's, not the class's
   let depth = 0;
