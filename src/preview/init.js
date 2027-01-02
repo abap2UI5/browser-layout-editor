@@ -442,11 +442,14 @@ sap.ui.define([
     // the designer's shortcuts work while the preview has the focus; in Try
     // the keys are the app's, but for the two that change no design and
     // that the browser would take itself (save the page, its search)
-    var ctrl = e.ctrlKey || e.metaKey;
-    var key = String(e.key || '').toLowerCase();
+    // (Ctrl+Alt is AltGr, and a Cyrillic or Greek letter goes by its key:
+    // letterOf( ) in src/ui/keys.js)
+    var ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+    var name = ctrl && /^[\u0370-\u1dff\u3000-\uffff]$/.test(e.key) && /^Key[A-Z]$/.test(e.code || '') ? e.code.slice(3).toLowerCase() : e.key;
+    var key = String(name || '').toLowerCase();
     if (mode !== 'design' && !(ctrl && (key === 's' || key === 'k'))) return;
     if (ctrl && /^[skdzy]$/.test(key)) e.preventDefault();
-    post({ type: 'key', key: e.key, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey });
+    post({ type: 'key', key: name, ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey });
   });
 
   // what UI5 logs as an error (an invalid value for a property, a binding
