@@ -96,6 +96,44 @@ test('an event name the design has already is offered again', async ({ designer:
   await expect(page.locator('#inspector .event input').first()).toHaveAttribute('list', 'eventNames');
 });
 
+test('an input method composes into the property filter and into an event name', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[1]);
+  const cdp = await page.context().newCDPSession(page);
+  // a word as an input method - every keyboard of Android - writes it
+  const compose = async (word) => {
+    for (let i = 1; i <= word.length; i++) await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i });
+    await cdp.send('Input.insertText', { text: word });
+  };
+  const filter = page.getByLabel('Filter properties');
+  await filter.focus();
+  await compose('wid');
+  await expect(filter).toHaveValue('wid');
+  await expect(prop(page, 'width')).toBeVisible();
+  await expect(prop(page, 'text')).toHaveCount(0);
+  await filter.fill('');
+  const press = page.getByLabel('Event press');
+  await press.fill('');
+  await press.focus();
+  await compose('save');
+  await expect(press).toHaveValue('SAVE');
+  // one letter that becomes two: the caret goes behind both
+  await press.fill('');
+  await page.keyboard.type('straße');
+  await expect(press).toHaveValue('STRASSE');
+});
+
+test('set only, ticked by key, keeps the focus: Delete does not delete the control', async ({ designer: page }) => {
+  const button = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((id) => window.designer.select(id), button);
+  const only = page.getByLabel('set only');
+  await only.focus();
+  await page.keyboard.press('Space');
+  await expect(prop(page, 'width')).toHaveCount(0);
+  await expect(only).toBeFocused();
+  await page.keyboard.press('Delete');
+  expect(await nodeIds(page, 'Button')).toContain(button);
+});
+
 test('the properties show the default of the canvas\'s UI5', async ({ designer: page }) => {
   await page.locator('.ins-item[data-type="Button"]').click();
   await expect(prop(page, 'type').locator('.val select option').first()).toHaveText('— default (Default) —');

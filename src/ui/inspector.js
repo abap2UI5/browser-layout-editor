@@ -28,13 +28,17 @@ const PROP_GROUPS = [
   ['Behaviour', (d) => d.type === 'boolean'],
 ];
 
-export function renderInspector() {
+// `keepHead`: only what stands under the head is drawn anew - the filter
+// and its checkbox ask for it: the field typed into stays the same
+// element, as an input method that composes the word needs it
+export function renderInspector({ keepHead } = {}) {
   const box = $('#inspector');
   const focus = rememberFocus(box);
   const scroll = box.scrollTop;
-  box.replaceChildren();
   const d = state.design;
   const hit = findNode(d.root, state.selected);
+  const head = keepHead && hit ? box.querySelector('.insp-head') : null;
+  if (head) while (head.nextSibling) head.nextSibling.remove(); else box.replaceChildren();
   if (!hit || hit.node.id === 'root') {
     box.append(h('div', { class: 'empty' },
       h('div', { class: 'big', text: '{ }' }),
@@ -46,7 +50,7 @@ export function renderInspector() {
   const c = getControl(node.type);
   const link = apiLink(node.type);
   const many = selectedIds();
-  if (many.length > 1) box.append(multiBar(many));
+  if (!head && many.length > 1) box.append(multiBar(many));
   // the defaults of the canvas's UI5, asked once per control class
   const defaults = propertyDefaults(node.type, () => {
     // whichever control of that type is selected by the time they come
@@ -55,15 +59,15 @@ export function renderInspector() {
   }) || {};
   const ctx = rowContext(d, node.id);
 
-  const filter = h('input', {
+  const filter = head ? null : h('input', {
     type: 'search', placeholder: 'Filter properties…', value: state.inspector.filter, 'aria-label': 'Filter properties', 'data-focus': 'filter',
-    oninput: (e) => { state.inspector.filter = e.target.value; renderInspector(); },
+    oninput: (e) => { state.inspector.filter = e.target.value; renderInspector({ keepHead: true }); },
   });
-  box.append(h('div', { class: 'insp-head' },
+  if (!head) box.append(h('div', { class: 'insp-head' },
     h('div', { class: 'insp-title' }, h('b', { text: displayType(node.type) }), link ? h('a', { href: link, target: '_blank', rel: 'noopener', text: 'UI5 API ↗' }) : null),
     h('div', { class: 'insp-desc', text: DESCRIPTIONS[node.type] || (c && c.runtime ? `${c.className} - from the UI5 runtime, not checked against 1.71` : c ? '' : 'Imported control - kept as it is') }),
     h('div', { class: 'insp-tools' }, filter,
-      h('label', {}, h('input', { type: 'checkbox', checked: state.inspector.onlySet, onchange: (e) => { state.inspector.onlySet = e.target.checked; renderInspector(); } }), 'set only'))));
+      h('label', {}, h('input', { type: 'checkbox', checked: state.inspector.onlySet, 'data-focus': 'only-set', onchange: (e) => { state.inspector.onlySet = e.target.checked; renderInspector({ keepHead: true }); } }), 'set only'))));
 
   // rows of a list
   for (const agg of bindableAggs(node)) {
@@ -168,7 +172,7 @@ export function renderInspector() {
     if (rows.length) box.append(group('Children', h('div', {}, rows), false));
   }
   box.scrollTop = scroll;
-  restoreFocus(box, focus);
+  if (!head) restoreFocus(box, focus);
 }
 
 function group(title, body, open = true) {
@@ -178,6 +182,8 @@ function group(title, body, open = true) {
 function isSet(v) {
   return !!v && (v.m !== 's' || (v.v !== '' && v.v != null));
 }
+
+const eventName = (text) => text.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
 
 function eventRow(node, ev) {
   const val = node.events[ev] || '';
@@ -190,10 +196,12 @@ function eventRow(node, ev) {
     list: 'eventNames',
     autocomplete: 'off',
     oninput: (e) => {
-      const v = e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      const v = eventName(e.target.value);
       // the field shows what the class gets, the caret stays where it was
-      if (e.target.value !== v) {
-        const at = e.target.selectionStart;
+      // (ß is two letters there) - not while an input method composes a
+      // word: it would write the whole word again after each letter
+      if (e.target.value !== v && !e.isComposing) {
+        const at = eventName(e.target.value.slice(0, e.target.selectionStart)).length;
         e.target.value = v;
         try { e.target.setSelectionRange(at, at); } catch { /* not focused */ }
       }
@@ -203,6 +211,7 @@ function eventRow(node, ev) {
         if (v) n.events[ev] = v; else delete n.events[ev];
       }, { mergeKey: `ev:${node.id}:${ev}`, keepFocus: true });
     },
+    oncompositionend: (e) => e.target.dispatchEvent(new Event('input')),
     // the suggestion is taken by a click into the empty field, or by Enter
     // - never by the focus alone: tabbing through the events would name
     // every one of them
