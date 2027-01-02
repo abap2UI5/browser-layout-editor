@@ -319,6 +319,55 @@ test('a new event goes into the CASE of the events, not into one nested in a bra
   assert.match(out, /ENDCASE\.\n {6}WHEN `DELETE`\.\n.*\n {6}WHEN OTHERS\.\n {4}ENDCASE\./);
 });
 
+// a class whose view raises SAVE, its on_event as given; `edit` adds a
+// button that raises GO
+const eventClass = (onEvent) => appClass('', `${viewHead.replace(' ).', '')}
+            )->ele( \`Page\`
+                )->tag( \`Button\`
+                    )->a( n = \`press\` v = client->_event( \`SAVE\` ) ).
+    client->view_display( view->stringify( ) ).`, `  METHOD on_event.
+${onEvent}
+  ENDMETHOD.`);
+const onEventOf = (source) => source.slice(source.indexOf('  METHOD on_event.'));
+const withGo = (src) => {
+  const d = fromClass(src, createDesign());
+  const b = createNode('Button');
+  b.events.press = 'GO';
+  insertNode(d, b, d.root.aggs.content[0].id);
+  return classSource(d);
+};
+
+test('an event the opened class raises itself gets no branch: WHEN OTHERS or an IF handles it', () => {
+  for (const body of [
+    '    CASE client->get_event( ).\n      WHEN OTHERS.\n        handle( client->get_event( ) ).\n    ENDCASE.',
+    '    IF client->get_event( ) = `SAVE`.\n      save( ).\n    ENDIF.',
+  ]) {
+    const src = eventClass(body);
+    const { source, notes } = classSource(fromClass(src, createDesign()));
+    assert.equal(onEventOf(source), onEventOf(src));
+    assert.deepEqual(notes, []);
+  }
+});
+
+test('a new event gets its branch whatever else says CASE, WHEN or check_on_event', () => {
+  const branch = '      WHEN `GO`.\n        client->message_toast_display( `GO - implement me in on_event` ).\n';
+  const cases = (body, before = '') => `${before}    CASE client->get_event( ).\n      WHEN \`SAVE\`.\n${body}    ENDCASE.`;
+  for (const src of [
+    // the word CASE inside other statements
+    cases('        TRANSLATE name TO UPPER CASE.\n        FIND `a` IN name IGNORING CASE.\n'),
+    // a WHEN of another CASE, and a comment, handle no event
+    cases('', '    CASE name.\n      WHEN `GO`.\n        RETURN.\n    ENDCASE.\n'),
+    cases('', '*   IF client->check_on_event( `GO` ).\n'),
+  ]) {
+    const { source, notes } = withGo(eventClass(src));
+    assert.equal(onEventOf(source), onEventOf(eventClass(src.replace(/ {4}ENDCASE\.$/, `${branch}$&`))));
+    assert.deepEqual(notes, []);
+  }
+  // all on one line: the branch stands in the CASE, not in front of it
+  const { source } = withGo(eventClass('    CASE client->get_event( ). WHEN `SAVE`. save( ). ENDCASE.'));
+  assert.match(source, /CASE client->get_event\( \)\. WHEN `SAVE`\. save\( \)\.\n +WHEN `GO`\.\n.*\n +ENDCASE\.\n/);
+});
+
 test('public attributes: a comma in a literal, VALUE with READ-ONLY, => in a seed row', () => {
   const pub = readPublicSection(appClass("    DATA city TYPE string VALUE `Walldorf, DE`.\n    DATA cnt TYPE i VALUE 5 READ-ONLY.", ''));
   assert.deepEqual(pub.attributes.map((a) => [a.name, a.value]), [['city', 'Walldorf, DE'], ['cnt', '5']]);
@@ -787,6 +836,17 @@ test('a table renamed or added in an opened class declares no type the class has
   assert.ok(written.notes.some((n) => /^t_rows, title: the class declares them/.test(n)), JSON.stringify(written.notes));
   assert.deepEqual(problems(e).filter((p) => /declares/.test(p.text)).map((p) => [p.level, p.text.split(':')[0]]), [['warning', 't_rows'], ['warning', 'title']]);
   assert.ok(!/city/i.test(written.source), 'the declaration stays the class\'s');
+});
+
+test('an attribute under a name the opened class has given away is an error, one under a name it declares is said', () => {
+  const src = selfNaming()
+    .replace('  PROTECTED SECTION.', '    DATA mo_ref TYPE REF TO object.\n\n  PROTECTED SECTION.\n    DATA: mv_count TYPE i, BEGIN OF ms_head, inner TYPE i, END OF ms_head.\n    METHODS: render IMPORTING iv TYPE i, refresh.');
+  const d = fromClass(src, createDesign());
+  for (const name of ['mv_count', 'ms_head', 'refresh', 'inner', 'iv', 'mo_ref', 'free']) d.attributes.push({ name, type: 'string', value: '' });
+  const said = (level, re) => problems(d).filter((p) => p.level === level && re.test(p.text)).map((p) => /(?:Attribute )?(\w+):/.exec(p.text)[1]);
+  assert.deepEqual(said('error', /something else of that name/), ['mv_count', 'ms_head', 'refresh']);
+  assert.deepEqual(said('warning', /the class declares it/), ['mo_ref']);
+  assert.ok(!/DATA mo_ref TYPE string/.test(classSource(d).source));
 });
 
 test('a duplicated control of an opened class keeps its ABAP - all but the id a view has once', () => {

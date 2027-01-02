@@ -1139,37 +1139,84 @@ function declarations(attrs, release, taken = new Set()) {
   return L;
 }
 
+// The CASE statements on client->get_event( ): { at, whens, others, end } as
+// offsets, with the event names of its WHENs - not those of a CASE nested in
+// one of its branches. Read by statement: CASE is a word inside others too
+// (TRANSLATE ... TO UPPER CASE, FIND ... IGNORING CASE)
+function eventCases(source) {
+  const mask = maskSource(source);
+  const out = [];
+  const open = [];
+  for (const st of statementsOf(mask)) {
+    const text = mask.slice(st.start, st.end);
+    const word = /^\s*(CASE|WHEN|ENDCASE)\b(\s+OTHERS\b)?/i.exec(text);
+    if (!word) continue;
+    const at = st.start + text.length - text.trimStart().length;
+    const top = open[open.length - 1];
+    if (/^CASE$/i.test(word[1])) {
+      const ofEvents = /^\s*CASE\s+(me->)?client->get_event\(\s*\)\s*\.$/i.test(text);
+      open.push({ ofEvents, at, whens: [], others: null, end: null, handled: [] });
+    } else if (!top) continue;
+    else if (/^ENDCASE$/i.test(word[1])) {
+      top.end = at;
+      if (top.ofEvents) out.push(top);
+      open.pop();
+    } else {
+      top.whens.push(at);
+      if (word[2] && top.others === null) top.others = at;
+      // every literal of a WHEN statement: WHEN `SAVE` OR `CANCEL` handles both
+      for (const lit of source.slice(st.start, st.end).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) top.handled.push(lit[2]);
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+// the events the opened class handles, or raises in its own view: a branch
+// for one of its own would take it from wherever the author handles it (WHEN
+// OTHERS, an IF on client->get_event( ), a constant) - read once per source
+let eventsOf = { source: null, names: new Set() };
+function ownEvents(source) {
+  if (eventsOf.source === source) return eventsOf.names;
+  const names = new Set();
+  const mask = maskSource(source);
+  const cases = eventCases(source);
+  for (const c of cases) c.handled.forEach((name) => names.add(name));
+  // no CASE client->get_event( ): any WHEN may be one of the events' (CASE lv_event)
+  if (!cases.length) {
+    for (const m of mask.matchAll(/\bWHEN\b[^.]*\./gi)) {
+      for (const lit of source.slice(m.index, m.index + m[0].length).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) names.add(lit[2]);
+    }
+  }
+  for (const m of source.matchAll(/check_on_event\(\s*([`'])([A-Za-z0-9_]+)\1\s*\)/gi)) if (mask[m.index] !== ' ') names.add(m[2]);
+  const chain = readViewChain(source);
+  const raised = (node) => {
+    for (const a of node.attrs) { const v = attrValue(a); if (v && v.event) names.add(v.event); }
+    node.children.forEach(raised);
+  };
+  if (chain.ok) raised(chain.root);
+  eventsOf = { source, names };
+  return names;
+}
+
 // the WHEN branch for an event the class does not handle yet, placed in the
 // CASE client->get_event( ) before WHEN OTHERS, else before ENDCASE
 function placeEvents(source, events) {
-  const mask = maskSource(source);
-  const caseM = /\bCASE\s+client->get_event\(\s*\)\s*\./i.exec(mask);
-  if (!caseM) return { source, unplaced: events };
-  // the WHENs and the ENDCASE of this CASE - not those of a CASE nested
-  // in one of its branches
-  const kw = /\b(ENDCASE|CASE|WHEN(\s+OTHERS\b)?)\b/gi;
-  kw.lastIndex = caseM.index + caseM[0].length;
-  let depth = 1;
-  let others = null;
-  let firstWhen = null;
-  let endAt = null;
-  for (let m = kw.exec(mask); m; m = kw.exec(mask)) {
-    const word = m[1].toUpperCase();
-    if (word === 'CASE') depth += 1;
-    else if (word === 'ENDCASE') { depth -= 1; if (!depth) { endAt = m.index; break; } }
-    else if (depth === 1) {
-      if (firstWhen === null) firstWhen = m.index;
-      if (m[2] && others === null) others = m.index;
-    }
-  }
-  if (endAt === null) return { source, unplaced: events };
+  const [found] = eventCases(source);
+  if (!found) return { source, unplaced: events };
+  const { at: caseAt, whens, others, end } = found;
   const lineStart = (i) => source.lastIndexOf('\n', i - 1) + 1;
   const indentAt = (i) => /^[ \t]*/.exec(source.slice(lineStart(i)))[0];
-  const indent = others !== null ? indentAt(others) : firstWhen !== null ? indentAt(firstWhen) : `${indentAt(caseM.index)}  `;
-  // the start of the line of WHEN OTHERS / ENDCASE, so its indentation stays its own
-  const at = lineStart(others !== null ? others : endAt);
+  const indent = others !== null ? indentAt(others) : whens.length ? indentAt(whens[0]) : `${indentAt(caseAt)}  `;
   const lines = events.flatMap((ev) => [`${indent}WHEN ${abapString(ev)}.`, `${indent}  client->message_toast_display( ${abapString(`${ev} - implement me in on_event`)} ).`]);
-  return { source: source.slice(0, at) + lines.join('\n') + '\n' + source.slice(at), unplaced: [] };
+  // the start of the line of WHEN OTHERS / ENDCASE, so its indentation stays
+  // its own - where something stands before it on that line, a line of its own
+  const before = others !== null ? others : end;
+  const at = lineStart(before);
+  const shared = source.slice(at, before).trim() !== '';
+  const text = shared
+    ? `${source.slice(0, before).trimEnd()}\n${lines.join('\n')}\n${indentAt(before)}${source.slice(before)}`
+    : `${source.slice(0, at)}${lines.join('\n')}\n${source.slice(at)}`;
+  return { source: text, unplaced: [] };
 }
 
 // The class of a design: generated when the design was drawn here, the
@@ -1218,13 +1265,7 @@ export function classSource(design) {
   const changed = changedDeclarations(design);
   if (changed.length) notes.push(`${changed.join(', ')}: the class declares ${changed.length === 1 ? 'it' : 'them'} - the type and the fields changed on the Data tab are not written, change the PUBLIC SECTION by hand`);
   // 3. events without a WHEN branch
-  const handled = new Set();
-  const mask = maskSource(orig);
-  // every literal of a WHEN statement: WHEN `SAVE` OR `CANCEL` handles both
-  for (const m of mask.matchAll(/\bWHEN\b[^.]*\./gi)) {
-    for (const lit of orig.slice(m.index, m.index + m[0].length).matchAll(/([`'])([A-Za-z0-9_]+)\1/g)) handled.add(lit[2]);
-  }
-  for (const m of orig.matchAll(/check_on_event\(\s*([`'])([A-Za-z0-9_]+)\1\s*\)/gi)) handled.add(m[2]);
+  const handled = ownEvents(orig);
   const newEvents = collectEvents(design).filter((e) => !handled.has(e));
   if (newEvents.length) {
     const placed = placeEvents(out, newEvents);
@@ -1257,7 +1298,45 @@ function changedDeclarations(design) {
   const shape = (a) => JSON.stringify([a.type, fieldShape(a.fields)]);
   const fieldShape = (fields) => (fields || []).map((f) => [String(f.name).toUpperCase(), f.type, f.type === 'table' ? fieldShape(f.fields) : null]);
   const was = new Map(sourceAttributes(design.abap.source).map((a) => [a.name.toLowerCase(), shape(a)]));
+  // a name the class declares with a type the Data tab has not (a reference,
+  // a constant), added there: as little written as a changed one
+  for (const name of design.abap.declared || []) if (!was.has(name.toLowerCase())) was.set(name.toLowerCase(), null);
   return design.attributes.filter((a) => was.has(a.name.toLowerCase()) && was.get(a.name.toLowerCase()) !== shape(a)).map((a) => a.name);
+}
+
+// The attributes the editor added under a name the opened class has given to
+// something else - a protected or private attribute, a method, a type: a
+// class has one namespace for them all, and declared again it does not
+// activate. The names are read once per source
+let componentsOf = { source: null, names: new Set() };
+function takenNames(design) {
+  const { source } = design.abap;
+  if (componentsOf.source !== source) componentsOf = { source, names: componentNames(source) };
+  const known = new Set((design.abap.declared || []).map((n) => n.toLowerCase()));
+  return design.attributes.map((a) => a.name).filter((n) => !known.has(n.toLowerCase()) && componentsOf.names.has(n.toLowerCase()));
+}
+
+// every component the class definition declares, in all its sections, lower case
+function componentNames(source) {
+  const mask = maskSource(source);
+  const names = new Set();
+  const def = /\bCLASS\s+\S+\s+DEFINITION\b[\s\S]*?\bENDCLASS\b/i.exec(mask);
+  if (!def) return names;
+  // the components of a structure (BEGIN OF ... END OF) are its own
+  let depth = 0;
+  for (const st of statementsOf(mask, def.index, def.index + def[0].length)) {
+    const text = mask.slice(st.start, st.end);
+    for (const kind of ['DATA', 'CLASS-DATA', 'CONSTANTS', 'TYPES', 'METHODS', 'CLASS-METHODS', 'EVENTS', 'CLASS-EVENTS', 'ALIASES']) {
+      for (const el of elementsOf(text, kind) || []) {
+        const m = /^(BEGIN\s+OF\s+|END\s+OF\s+)?(\w+)/i.exec(el);
+        if (!m) continue;
+        if (m[1] && /^END/i.test(m[1])) { depth -= 1; continue; }
+        if (!depth) names.add(m[2].toLowerCase());
+        if (m[1]) depth += 1;
+      }
+    }
+  }
+  return names;
 }
 
 // the attributes the PUBLIC SECTION of `source` declares, read once per source
@@ -1309,6 +1388,7 @@ export function problems(design) {
     for (const node of nodes) issues.push({ level: 'error', text: 'The class has no `client` where it builds the view - a binding or an event set here is written as client->..., which does not compile there', node });
   }
   if (design.abap && design.abap.source) {
+    for (const name of takenNames(design)) issues.push({ level: 'error', text: `Attribute ${name}: the class has something else of that name (a method, a type, an attribute that is not public) - take another name` });
     for (const name of changedDeclarations(design)) issues.push({ level: 'warning', text: `${name}: the class declares it - its type and fields as changed here are not written, change the PUBLIC SECTION by hand` });
   }
   for (const { line, length } of longLines(written.source)) {
