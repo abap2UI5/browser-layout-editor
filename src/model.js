@@ -1128,7 +1128,7 @@ function boundText(type, p, def, e, said) {
 // a flag, a number a number, text takes anything that prints
 // the value a new attribute for a property starts with, where an empty one
 // fails the view: the first of an enumeration
-export function startValue(def) {
+function startValue(def) {
   return def && def.type === 'enum' && def.values && def.values.length ? { value: def.values[0] } : {};
 }
 
