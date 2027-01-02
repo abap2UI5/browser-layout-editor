@@ -1197,12 +1197,17 @@ function jsValue(type, v) {
   // + 0: a -0 is a 0, as abap2UI5 sends it
   if (type === 'int') return v === '' || v == null ? 0 : (parseInt(v, 10) || 0) + 0;
   if (type === 'decimal') return v === '' || v == null ? 0 : cents(String(v).trim()) + 0;
-  // midnight is ABAP's initial time, which abap2UI5 sends as no time
-  if (type === 'time') {
-    const t = /^\d{2}:\d{2}$/.test(String(v)) ? `${v}:00` : v == null ? '' : String(v);
-    return t === '00:00:00' ? '' : t;
+  // a date or a time the class cannot write (01.02.2024, 8:30) is not in
+  // it, and the initial one - midnight - abap2UI5 sends as none
+  if (type === 'date') {
+    const d = /^(\d{4})(\d\d)(\d\d)$/.exec(String(v ?? '').replace(/-/g, ''));
+    return d && d[0] !== '00000000' ? d.slice(1).join('-') : '';
   }
-  if (type === 'date' && v === '0000-00-00') return '';
+  if (type === 'time') {
+    const t = /^(\d\d)(\d\d)(\d\d)?$/.exec(String(v ?? '').replace(/:/g, ''));
+    const hms = t ? [t[1], t[2], t[3] || '00'].join(':') : '';
+    return hms === '00:00:00' ? '' : hms;
+  }
   // the control characters XML forbids: abap2UI5 drops them, the class
   // does not write them
   return v == null ? '' : String(v).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');

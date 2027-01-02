@@ -218,7 +218,7 @@ test('B8: a decimal with 3 decimals and a time without seconds are flagged, the 
   assert.ok(w.some((t) => t.includes('at:') && t.includes('hh:mm:ss')));
   assert.ok(w.some((t) => t.includes('day:')));
   assert.ok(w.some((t) => t.includes('n:')));
-  assert.deepEqual(previewModel(d), { AMOUNT: 1.23, AT: '12:30:00', DAY: '1.1.2026', N: 1 });
+  assert.deepEqual(previewModel(d), { AMOUNT: 1.23, AT: '12:30:00', DAY: '', N: 1 });
 });
 
 test('B10: a design from a file gets ids the canvas can find', () => {
@@ -395,6 +395,17 @@ test('the canvas shows what abap2UI5 sends: midnight is no time, .5 and 1e3 are 
   assert.match(src, /big = '1000\.00'\./);
   assert.ok(!/\bat = /.test(src), 'midnight is the initial time');
   assert.ok(validate(d).some((i) => i.level === 'warning' && /at: midnight/.test(i.text)));
+});
+
+test('a date or a time in another shape is on the canvas what the class makes of it', async () => {
+  const { abapValue } = await import('../src/abap.js');
+  const shown = (type, value) => previewModel({ attributes: [{ name: 'a', type, value }] }).A;
+  const cases = [['date', '01.02.2024', ''], ['date', '2024-1-2', ''], ['date', '20240102', '2024-01-02'], ['date', '2024-01-02', '2024-01-02'],
+    ['time', '8:30', ''], ['time', '0830', '08:30:00'], ['time', '083015', '08:30:15'], ['time', '000000', '']];
+  for (const [type, v, sent] of cases) {
+    assert.equal(shown(type, v), sent, v);
+    assert.equal(abapValue(type, v) === null, sent === '', v);
+  }
 });
 
 test('a number too large for its type is warned about, and a decimal is never written with an exponent', async () => {
