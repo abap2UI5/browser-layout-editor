@@ -37,6 +37,7 @@ const FLEX_ALIGN = ['Start', 'Center', 'End', 'Stretch', 'Baseline', 'Inherit'];
 const FLEX_JUSTIFY = ['Start', 'Center', 'End', 'SpaceBetween', 'SpaceAround', 'Inherit'];
 const TEXT_ALIGN = ['Begin', 'Center', 'End', 'Left', 'Right', 'Initial'];
 const TITLE_LEVEL = ['Auto', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
+const COLOR_SET = Array.from({ length: 11 }, (_, i) => `ColorSet${i + 1}`);
 const MESSAGE_TYPE = ['Information', 'Success', 'Warning', 'Error', 'None'];
 
 // property shorthands
@@ -200,7 +201,8 @@ export const CONTROLS = {
   'l:BlockLayoutRow': { category: 'Parts', props: { scrollable: bool }, aggs: { content: { allow: ['l:BlockLayoutCell'] } }, defaultAgg: 'content' },
   'l:BlockLayoutCell': {
     category: 'Parts',
-    props: { title: str, titleAlignment: en(['Begin', 'Center', 'End', 'Left', 'Right']), titleLevel: en(TITLE_LEVEL), width: int, backgroundColorSet: { ...en(['ColorSet1', 'ColorSet2', 'ColorSet3', 'ColorSet4']), loose: true } },
+    // UI5 takes the color set only together with a shade
+    props: { title: str, titleAlignment: en(['Begin', 'Center', 'End', 'Left', 'Right']), titleLevel: en(TITLE_LEVEL), width: int, backgroundColorSet: en(COLOR_SET), backgroundColorShade: en(['ShadeA', 'ShadeB', 'ShadeC', 'ShadeD', 'ShadeE', 'ShadeF']) },
     aggs: { content: {} },
     defaultAgg: 'content',
     init: { props: { title: 'Cell' }, aggs: { content: [{ type: 'Text', props: { text: 'Content' } }] } },

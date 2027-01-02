@@ -75,6 +75,12 @@ test('a new picture shows its alt text', () => {
   assert.deepEqual(CONTROLS.Image.init.props, { alt: 'Picture', decorative: 'false' });
 });
 
+// BlockLayoutCellRenderer applies the set only with a shade, and warns
+test('the color set of a block layout cell comes with its shade', () => {
+  const { props } = CONTROLS['l:BlockLayoutCell'];
+  for (const p of ['backgroundColorSet', 'backgroundColorShade']) assert.deepEqual(props[p].values, ui5.controls['l:BlockLayoutCell'].props[p].values);
+});
+
 // UI5 documents it as not supported there: it is ignored, with a warning
 test('a date range gets its format from displayFormat, the one UI5 reads', () => {
   const c = CONTROLS.DateRangeSelection;
