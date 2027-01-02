@@ -33,6 +33,9 @@ sap.ui.define([
   var selectedLabel = '';
   var tools = null;
   var lastXml = null;
+  // the control the last click picked, until the designer has answered: it
+  // is under the pointer, and nothing scrolls to it
+  var justClicked = null;
 
   var PreviewController = Controller.extend('designer.PreviewController', {
     // every event of the view lands here: a toast, as on_event's would
@@ -66,16 +69,18 @@ sap.ui.define([
     return hit ? hit.id : null;
   }
   // the element of that node under `el`: its outermost one (a Button's
-  // inner parts carry its id too) - in a bound list the clone of the row
-  // that was hit, not the first
+  // inner parts carry its id too, some parts between them none) - in a
+  // bound list the clone of the row that was hit, not the first
   var NODE_ID = /(?:^|-)dsg\d+--(n[0-9a-z]+)/;
   function elementOf(el) {
     while (el && el !== document.body) {
       var m = el.id && NODE_ID.exec(el.id);
       if (m) {
-        var up = el.parentElement;
-        var n;
-        while (up && up !== document.body && up.id && (n = NODE_ID.exec(up.id)) && n[1] === m[1]) { el = up; up = el.parentElement; }
+        for (var up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+          var n = up.id && NODE_ID.exec(up.id);
+          if (n && n[1] !== m[1]) break;
+          if (n) el = up;
+        }
         return { id: m[1], el: el };
       }
       el = el.parentElement;
@@ -83,10 +88,24 @@ sap.ui.define([
     return null;
   }
 
+  // a control repeated per row is on the canvas once per row: the one that
+  // was clicked last is the one the frame and the toolbar sit on, by its
+  // element's id - with the view's id left open, for the next view has
+  // another one
+  var clickedRow = {};
+  function anyView(id) { return id.replace(/dsg\d+--/g, 'dsg--'); }
+  function thisView(id) { return id.replace(/dsg--/g, view.getId() + '--'); }
+
   function domOf(nodeId) {
     if (!nodeId || !view) return null;
     var prefix = view.getId() + '--' + nodeId;
-    return document.getElementById(prefix) || document.querySelector('[id^="' + prefix + '-"]');
+    return document.getElementById(prefix) || (clickedRow[nodeId] && document.getElementById(thisView(clickedRow[nodeId]))) ||
+      document.querySelector('[id^="' + prefix + '-"]');
+  }
+  // the element of the control under the pointer: of a repeated one the row
+  // the pointer is on
+  function domAt(hit) {
+    return hit && view ? document.getElementById(view.getId() + '--' + hit.id) || hit.el : null;
   }
 
   function mark(cls, el) {
@@ -337,10 +356,12 @@ sap.ui.define([
     } else if (msg.type === 'defaults') {
       defaults(msg);
     } else if (msg.type === 'select') {
+      var inView = msg.selected === justClicked;
+      justClicked = null;
       selected = msg.selected;
       also = msg.also || [];
       selectedLabel = msg.label || '';
-      highlight(true);
+      highlight(!inView);
     } else if (msg.type === 'dragover' || msg.type === 'dragleave' || msg.type === 'drop') {
       dragAt(msg);
     } else if (msg.type === 'mode') {
@@ -366,8 +387,11 @@ sap.ui.define([
         }
       }
       if (type === 'click') {
-        var id = nodeIdOf(e.target);
+        var at = elementOf(e.target);
+        var id = at && at.id;
         var extend = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+        if (at) clickedRow[id] = anyView(at.el.id);
+        justClicked = id;
         if (id && !extend) { selected = id; also = []; highlight(false); }
         post({ type: 'select', id: id || 'root', extend: extend });
       }
@@ -386,7 +410,7 @@ sap.ui.define([
 
   document.addEventListener('mouseover', function (e) {
     if (mode !== 'design' || (tools && tools.contains(e.target))) return;
-    mark('dsg-hover', domOf(nodeIdOf(e.target)));
+    mark('dsg-hover', domAt(elementOf(e.target)));
   }, true);
 
   // where on the control the pointer is: the upper quarter means before
@@ -408,13 +432,13 @@ sap.ui.define([
   // designer's shield over the canvas (the frame is sandboxed, and the
   // browser drops nothing from the editor's page into it), as a point
   function dragOver(target, clientY) {
-    var el = domOf(nodeIdOf(target));
+    var el = domAt(elementOf(target));
     markDrop(el || document.getElementById('content'), dropZone({ clientY: clientY }, el));
   }
   function dropOn(target, clientY, data) {
     markDrop(null);
-    var id = nodeIdOf(target);
-    if (data && data.indexOf('dsg:') === 0) post({ type: 'drop', data: data, onId: id || 'root', zone: dropZone({ clientY: clientY }, domOf(id)) });
+    var hit = elementOf(target);
+    if (data && data.indexOf('dsg:') === 0) post({ type: 'drop', data: data, onId: hit ? hit.id : 'root', zone: dropZone({ clientY: clientY }, domAt(hit)) });
   }
   document.addEventListener('dragover', function (e) {
     e.preventDefault();
