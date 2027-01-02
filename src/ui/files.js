@@ -24,7 +24,7 @@ export function newDialog() {
     h('p', { class: 'hint', text: 'The current design is replaced - Undo brings it back.' }),
     h('div', { class: 'starters' }, STARTERS.map((s) => h('button', {
       class: 'starter',
-      onclick: () => { const done = replaceDesign(withStoredRelease(s.make())); $('#dlg').close(); toast(done ? `New: ${s.title}` : TRY_HINT); },
+      onclick: () => { const done = replaceDesign(withStoredRelease(s.make()), { template: true }); $('#dlg').close(); toast(done ? `New: ${s.title}` : TRY_HINT); },
     }, h('b', { text: s.title }), h('span', { text: s.text }))))), [{ text: 'Cancel', action: () => true }]);
 }
 
@@ -67,8 +67,8 @@ export function recentDialog() {
 
 export function saveToBrowser() {
   try {
-    const had = saveToLibrary(state.design);
-    toast(`${state.design.className} ${had ? 'updated' : 'kept'} as a draft in this browser`, { label: `${WORDS.drafts}…`, run: recentDialog });
+    const was = saveToLibrary(state.design);
+    toast(`${state.design.className} ${was ? 'updated' : 'kept'} as a draft in this browser${was === 'replaced' ? ' - the draft it replaces is under Recent' : ''}`, { label: `${WORDS.drafts}…`, run: recentDialog });
   } catch (err) {
     toastError(`Not kept as a draft: ${err.message}`);
   }
@@ -329,6 +329,16 @@ export async function openInVscode() {
   }
 }
 
+// The text of a file. What SAP GUI downloads is often no UTF-8 but the
+// code page of the PC: read as UTF-8, every umlaut of the author's comments
+// would be a � in the class that is exported
+async function textOf(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : '';
+  if (bom) return new TextDecoder(bom).decode(bytes);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
 export function openFile(accept) {
   const inp = $('#fileInput');
   inp.accept = accept || '.json,.xml';
@@ -336,8 +346,8 @@ export function openFile(accept) {
   inp.onchange = async () => {
     const f = inp.files[0];
     if (!f) return;
-    const text = await f.text();
     try {
+      const text = await textOf(f);
       // a design is JSON - checked first: its indented lines start with a
       // quote, which would read as an ABAP comment
       if (/\.json$/i.test(f.name) || /^\s*\{/.test(text)) {
