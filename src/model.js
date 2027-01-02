@@ -170,7 +170,9 @@ function nodeShape(n) {
   n.events = Object.fromEntries(Object.entries(isRecord(n.events) ? n.events : {}).filter(([ev, name]) => XML_NAME.test(ev) && typeof name === 'string'));
   const aggs = {};
   for (const [agg, children] of Object.entries(isRecord(n.aggs) ? n.aggs : {})) {
-    if (!Array.isArray(children) || !XML_NAME.test(agg)) continue;
+    // '' holds what an import found without a wrapper tag in a control the
+    // catalogue does not know
+    if (!Array.isArray(children) || (agg !== '' && !XML_NAME.test(agg))) continue;
     aggs[agg] = children;
     children.forEach(nodeShape);
   }
@@ -332,8 +334,8 @@ export function insertNode(design, child, parentId, agg, index) {
   const p = findNode(design.root, parentId);
   if (!p) throw new Error(`no node ${parentId}`);
   const parent = p.node;
-  const target = agg || (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
-  if (!target || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
+  const target = agg ?? (parent.type === 'mvc:View' ? 'content' : defaultAggFor(parent.type, child.type));
+  if (target == null || !aggAccepts(parent, target, child.type)) throw new Error(`${parent.type} takes no ${child.type}${agg ? ` in ${agg}` : ''}`);
   parent.aggs[target] = parent.aggs[target] || [];
   const list = parent.aggs[target];
   list.splice(index == null || index > list.length ? list.length : index, 0, child);
@@ -341,31 +343,29 @@ export function insertNode(design, child, parentId, agg, index) {
 }
 
 // Where a control dropped ON a node goes: into it when it takes the
-// control, otherwise next to it in its parent
+// control, otherwise next to it in its parent - or as high up as it takes
+// for somebody to take it, next to the branch that was dropped on
 export function dropTarget(design, onId, childType) {
-  const hit = findNode(design.root, onId);
-  if (!hit) return null;
-  const n = hit.node;
-  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? { parentId: n.id, agg: 'content', index: null } : null;
-  const c = getControl(n.type);
-  if (c && c.aggs) {
-    for (const agg of [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean)) {
-      if (aggAccepts(n, agg, childType)) return { parentId: n.id, agg, index: null };
-    }
-  }
-  if (hit.parent && aggAccepts(hit.parent, hit.agg, childType)) {
-    return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
-  }
-  // climb until somebody takes it
-  let cur = hit.parent;
-  while (cur) {
-    const up = findNode(design.root, cur.id);
-    const pc = getControl(cur.type);
-    const agg = cur.type === 'mvc:View' ? (aggAccepts(cur, 'content', childType) ? 'content' : null) : pc && pc.aggs ? Object.keys(pc.aggs).find((a) => aggAccepts(cur, a, childType)) : null;
-    if (agg) return { parentId: cur.id, agg, index: null };
-    cur = up && up.parent;
+  let hit = findNode(design.root, onId);
+  while (hit) {
+    const agg = dropAggFor(hit.node, childType);
+    if (agg != null) return { parentId: hit.node.id, agg, index: null };
+    if (!hit.parent) return null;
+    if (aggAccepts(hit.parent, hit.agg, childType)) return { parentId: hit.parent.id, agg: hit.agg, index: hit.index + 1 };
+    hit = findNode(design.root, hit.parent.id);
   }
   return null;
+}
+
+// the aggregation of a node a drop on it goes into, null when none takes
+// the control. One the catalogue does not know takes it beside the children
+// it has without a wrapper tag (''), and nowhere else
+function dropAggFor(n, childType) {
+  if (n.type === 'mvc:View') return aggAccepts(n, 'content', childType) ? 'content' : null;
+  const c = getControl(n.type);
+  if (!c) return n.aggs[''] ? '' : null;
+  if (!c.aggs) return null;
+  return [dropAggOf(c), ...Object.keys(c.aggs)].filter(Boolean).find((a) => aggAccepts(n, a, childType)) || null;
 }
 
 export function removeNode(design, id) {
@@ -423,7 +423,10 @@ export function moveNodes(design, ids, parentId, agg, index) {
   const at = target.indexOf(marker);
   target.splice(at, 1);
   for (const [i, x] of list.entries()) {
-    if (!aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
+    // what sits in this list already stays in it, as when it moves alone: an
+    // import may hold what the catalogue would not put there
+    const stays = x.parent === p.node && x.agg === agg;
+    if (!stays && !aggAccepts(p.node, agg, x.node.type)) throw new Error(`${p.node.type} takes no ${x.node.type}${agg ? ` in ${agg}` : ''}`);
     target.splice(at + i, 0, x.node);
   }
   return list[list.length - 1].node.id;
@@ -700,20 +703,6 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
     if (fields[1]) item.props.description = f(1);
     if (fields[2]) item.props.info = f(2);
     node.aggs.items = [item];
-  } else if (node.type === 'Select' || node.type === 'ComboBox') {
-    const item = createNode('core:Item');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
-  } else if (node.type === 'SegmentedButton') {
-    const item = createNode('SegmentedButtonItem');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
   } else if (node.type === 'table:Table') {
     node.aggs.columns = cols.map((fld) => {
       const col = createNode('table:Column', { props: { label: label(fld.name) }, aggs: {} });
@@ -728,6 +717,15 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
       col.aggs.template = [cell];
       return col;
     });
+  } else {
+    // a choice of entries, each with a key and a text: the items of a
+    // Select, the tokens of a MultiInput
+    const item = createNode(getControl(node.type).aggs[agg].allow[0]);
+    if (fields.length) {
+      item.props.key = f(0);
+      item.props.text = fields[1] ? f(1) : f(0);
+    }
+    node.aggs[agg] = [item];
   }
 }
 
@@ -812,6 +810,40 @@ export function renameAttribute(design, from, to) {
       if (v && v.m === 'b' && v.v === from) v.v = to;
       else if (v && v.m === 'x' && typeof v.v === 'string') v.v = v.v.replace(re, `$1/${to.toUpperCase()}`);
     }
+  });
+}
+
+// rename a field - of the table `design.attributes[idx]`, or of a table
+// field `fieldPath` down - in its rows, in every binding that names it in
+// that context, and in the expressions that do
+export function renameField(design, idx, fieldPath, fi, to) {
+  const at = design.attributes[idx];
+  const list = fieldPath.reduce((fields, name) => fields.find((f) => f.name === name).fields, at.fields);
+  const from = list[fi].name;
+  list[fi].name = to;
+  const renameRows = (rows, depth) => {
+    for (const r of rows || []) {
+      if (depth === fieldPath.length) { if (from in r) { r[to] = r[from]; delete r[from]; } } else renameRows(r[fieldPath[depth]], depth + 1);
+    }
+  };
+  renameRows(at.rows, 0);
+  // the field as a path relative to the row: {NAME}, ${NAME}, path:'NAME'
+  // and the entries of parts:[ ] - not the same word in a text
+  const path = new RegExp(`(\\{\\s*|\\bpath["']?\\s*:\\s*["'])${from}(?!\\w)`, 'g');
+  const part = new RegExp(`(["'])${from}(?!\\w)`, 'g');
+  walk(design.root, (n) => {
+    const ctx = rowContext(design, n.id);
+    const inRow = !!ctx && ctx.fields === list;
+    for (const v of Object.values(n.props || {})) {
+      if (!v) continue;
+      if (inRow && v.m === 'f' && v.v === from) v.v = to;
+      if (inRow && v.m === 'x' && typeof v.v === 'string') {
+        v.v = v.v.replace(path, (m, before) => before + to)
+          .replace(/\bparts["']?\s*:\s*\[[^\]]*\]/g, (parts) => parts.replace(part, (m, quote) => quote + to));
+      }
+      if (v.m === 'b' && v.v === at.name && v.arr === from && !fieldPath.length) v.arr = to;
+    }
+    return true;
   });
 }
 

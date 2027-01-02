@@ -1,7 +1,7 @@
 // The Data panel: the attributes of the class with their sample values,
 // and the Problems panel.
 import {
-  walk, findNode, rowContext, attributeUsage, renameAttribute, checkAttributeName, checkFieldName, ATTRIBUTE_TYPES,
+  findNode, attributeUsage, renameAttribute, renameField, checkAttributeName, checkFieldName, ATTRIBUTE_TYPES,
   moveItem, parseSampleRows, bindListToTable,
 } from '../model.js';
 import { getControl } from '../catalog.js';
@@ -203,32 +203,6 @@ function pasteRowsDialog(idx) {
 // of the table field `fieldPath` down, in every row above it
 function rowsOfLevel(rows, fieldPath) {
   return fieldPath.reduce((level, name) => level.flatMap((r) => (Array.isArray(r[name]) ? r[name] : [])), rows || []);
-}
-
-// rename a field - of the table, or of a table field `fieldPath` down -
-// in its rows and in every binding that names it in that context
-function renameField(d, idx, fieldPath, fi, to) {
-  const at = d.attributes[idx];
-  const list = fieldPath.reduce((fields, name) => fields.find((f) => f.name === name).fields, at.fields);
-  const from = list[fi].name;
-  list[fi].name = to;
-  const renameRows = (rows, depth) => {
-    for (const r of rows || []) {
-      if (depth === fieldPath.length) { if (from in r) { r[to] = r[from]; delete r[from]; } } else renameRows(r[fieldPath[depth]], depth + 1);
-    }
-  };
-  renameRows(at.rows, 0);
-  const ctxFields = list;
-  walk(d.root, (n) => {
-    for (const v of Object.values(n.props || {})) {
-      if (v && v.m === 'f' && v.v === from) {
-        const ctx = rowContext(d, n.id);
-        if (ctx && ctx.fields === ctxFields) v.v = to;
-      }
-      if (v && v.m === 'b' && v.v === at.name && v.arr === from && !fieldPath.length) v.arr = to;
-    }
-    return true;
-  });
 }
 
 function scalarInput(type, value, onValue, focusKey) {
