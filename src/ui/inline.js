@@ -6,7 +6,7 @@
 import { getControl } from '../catalog.js';
 import { findNode } from '../model.js';
 import { state, commit, undo } from './store.js';
-import { $, h, toast, displayType } from './dom.js';
+import { $, h, toast, displayType, composing } from './dom.js';
 import { frameToPage } from './preview.js';
 
 // the properties that are a control's text, the first it has wins
@@ -73,6 +73,7 @@ export function openInlineEdit(id, rect) {
     },
     onkeydown: (e) => {
       e.stopPropagation();
+      if (composing(e)) return;
       if (e.key === 'Enter') { e.preventDefault(); close(); }
       // Escape: the text as it was - the edit is one undo step, taken back
       else if (e.key === 'Escape') { e.preventDefault(); const back = edited; close(); if (back) undo(); }
