@@ -129,6 +129,14 @@ test('an element inside an element of its namespace is a child, not an aggregati
   assert.ok(xml.includes('<html:span class="x"/>') && xml.includes('<html:br/>'), xml);
 });
 
+test('a namespace declared as the default gets a prefix the view can declare', () => {
+  const d = fromXml(VIEW('<Page><div xmlns="http://www.w3.org/1999/xhtml" class="box"><p/></div><RadialMicroChart xmlns="sap.suite.ui.microchart"/></Page>'), base());
+  assert.deepEqual(d.namespaces, { xhtml: 'http://www.w3.org/1999/xhtml', microchart: 'sap.suite.ui.microchart' });
+  const xml = toXml(d);
+  assert.ok(xml.includes('<xhtml:div class="box">') && xml.includes('<microchart:RadialMicroChart/>'), xml);
+  assert.equal(toXml(fromXml(xml, base())), xml, 'and the export reads back');
+});
+
 test('what the View itself carries and the editor has no place for is said, and a text that starts with a dot is text', () => {
   const d = fromXml('<mvc:View controllerName="my.app.Main" class="sapUiSizeCompact" displayBlock="true" height="100%" xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page><Text text=".NET developer"/><Button text="Go" press=".onGo"/><Shell title=".onTitle"/></Page></mvc:View>', base());
   const [text] = first(d).aggs.content;

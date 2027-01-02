@@ -8,7 +8,7 @@
 // routes every event to one handler that shows the event name.
 
 import { NAMESPACES, CONTROLS, getControl, splitType, dropAggOf } from './catalog.js';
-import { aggNames, newId, isDirectAgg } from './model.js';
+import { aggNames, newId, isDirectAgg, prefixFor } from './model.js';
 
 // as z2ui5_cl_ui5_util_context=>c_escape_xml( ) escapes: a line break or
 // a tab as a character reference - written as it is, XML attribute-value
@@ -204,9 +204,6 @@ export function parseXml(src) {
 export function fromXml(src, base, options = {}) {
   const doc = parseXml(src);
   if (!doc) throw new Error('XML: empty document');
-  const uriToPrefix = {};
-  for (const [p, uri] of Object.entries(NAMESPACES)) uriToPrefix[uri] = p;
-  const extraNs = {};
   const report = { handlers: [], ids: 0, unresolved: [], expressions: 0, unknown: [], attributes: [] };
   const skipAttrs = new Set(options.skipAttrs || []);
   const attrs = new Map((base.attributes || []).map((a) => [a.name.toUpperCase(), a]));
@@ -236,7 +233,6 @@ export function fromXml(src, base, options = {}) {
     const node = convert(ch, scope0, null);
     if (node) design.root.aggs.content.push(node);
   }
-  design.namespaces = extraNs;
   lastReport = report;
   return design;
 
@@ -283,16 +279,10 @@ export function fromXml(src, base, options = {}) {
   }
 
   // the prefix a namespace URI has in the design: the catalogue's, else
-  // the one the view gave it, made unique
+  // the one the view gave it, or one made from the URI where the view
+  // declares it as the default - made unique
   function canonOf(p, uri) {
-    let canon = uriToPrefix[uri];
-    if (canon === undefined) {
-      canon = p || uri.split('.').pop();
-      while (canon in NAMESPACES || (extraNs[canon] && extraNs[canon] !== uri)) canon += '_';
-      extraNs[canon] = uri;
-      uriToPrefix[uri] = canon;
-    }
-    return canon;
+    return prefixFor(design, uri, p);
   }
 
   // rowTable: the table attribute whose rows the enclosing list repeats
