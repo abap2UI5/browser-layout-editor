@@ -178,6 +178,156 @@ test('the canvas at 50% shows the whole view at half its size, and the pointer s
   }
 });
 
+// a page with `content` ([type, props, aggs]; a prop is a text or a binding
+// as the design holds it), as an edit of the open design
+async function showPage(page, content, attributes = []) {
+  const before = await page.evaluate(() => Number(document.body.dataset.renders || 0));
+  await page.evaluate(async ([spec, attrs]) => {
+    const { createNode } = await import('/src/model.js');
+    const make = ([type, props = {}, aggs = {}]) => Object.assign(createNode(type), {
+      props: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, typeof v === 'object' ? v : { m: 's', v }])),
+      aggs: Object.fromEntries(Object.entries(aggs).map(([k, l]) => [k, l.map(make)])),
+    });
+    window.designer.commit((d) => { d.attributes = attrs; d.root.aggs = { content: [make(['Page', { title: 'Test' }, { content: spec }])] }; });
+  }, [content, attributes]);
+  await expect.poll(() => page.evaluate(() => Number(document.body.dataset.renders || 0))).toBeGreaterThan(before);
+  await waitRendered(page);
+}
+const toCanvas = (page, msg) => page.evaluate((m) => document.querySelector('#preview').contentWindow.postMessage({ target: 'dsg-preview', ...m }, '*'), msg);
+
+test('@render in a bound table the row under the pointer is marked, selected and dropped on - not the first', async ({ designer: page }) => {
+  const rows = Array.from({ length: 40 }, (_, i) => ({ NAME: `row ${i}` }));
+  await showPage(page, [['Table', { items: { m: 'b', v: 't_rows' } }, {
+    columns: [['Column']], items: [['ColumnListItem', {}, { cells: [['Text', { text: { m: 'f', v: 'NAME' } }]] }]],
+  }]], [{ name: 't_rows', type: 'table', fields: [{ name: 'NAME', type: 'string' }], rows }]);
+  const cell = preview(page).getByText('row 30', { exact: true });
+  const top = () => cell.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await cell.scrollIntoViewIfNeeded();
+  await cell.hover();
+  await expect(preview(page).locator('.dsg-hover')).toHaveText('row 30');
+  const before = await top();
+  await cell.click();
+  const [text] = await nodeIds(page, 'Text');
+  await expect.poll(() => selected(page)).toBe(text);
+  await expect(preview(page).locator('.dsg-sel')).toHaveText('row 30');
+  // the editor's answer does not scroll to the first row
+  await page.waitForTimeout(300);
+  await expect(preview(page).locator('.dsg-sel')).toHaveText('row 30');
+  expect(await top()).toBe(before);
+  // a drag marks that row's cell, and where on it the pointer is
+  const at = await cell.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + 4, top: r.top, height: r.height }; });
+  for (const [part, cls] of [[0.1, 'dsg-drop-before'], [0.5, 'dsg-drop'], [0.9, 'dsg-drop-after']]) {
+    await toCanvas(page, { type: 'dragover', x: at.x, y: at.top + at.height * part });
+    await expect(preview(page).locator(`.${cls}`)).toHaveText('row 30');
+  }
+});
+
+test('@render an edit keeps the canvas where it is scrolled, a control added below is scrolled to, and the toolbar goes with its control', async ({ designer: page }) => {
+  await showPage(page, [['VBox', {}, { items: Array.from({ length: 60 }, (_, i) => ['Input', { value: `${i}` }]) }], ['Button', { text: 'End' }]]);
+  const inputs = await nodeIds(page, 'Input');
+  const [end] = await nodeIds(page, 'Button');
+  const tools = preview(page).locator('#dsg-tools');
+  const select = (id) => page.evaluate((i) => window.designer.select(i), id);
+  const top = (id) => control(page, id).evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await select(end);
+  await expect(control(page, end)).toBeInViewport();
+  const before = await top(end);
+  // typed over the canvas: the view renders with every letter, and neither
+  // the control nor the field over it goes
+  await control(page, end).dblclick();
+  const field = page.locator('.inline-edit');
+  await expect(field).toHaveValue('End');
+  for (const text of ['End 1', 'End 12']) {
+    await field.fill(text);
+    await expect(control(page, end)).toContainText(text);
+    await page.waitForTimeout(200);
+    expect(Math.abs(await top(end) - before)).toBeLessThan(2);
+    await expect(field).toBeVisible();
+  }
+  await page.keyboard.press('Enter');
+  // the toolbar of a control scrolled off the canvas is not at its edge
+  await select(inputs[0]);
+  await expect(tools).toBeVisible();
+  await control(page, end).scrollIntoViewIfNeeded();
+  await expect(tools).toBeHidden();
+  // the control a commit inserts and selects comes into view
+  await control(page, inputs[0]).scrollIntoViewIfNeeded();
+  await page.evaluate((id) => window.designer.addControl('CheckBox', id), end);
+  await expect.poll(async () => (await nodeIds(page, 'CheckBox')).length).toBe(1);
+  await expect(control(page, (await nodeIds(page, 'CheckBox'))[0])).toBeInViewport();
+});
+
+test('@render the frame stays when UI5 renders the control again, and a drag goes through the toolbar', async ({ designer: page }) => {
+  await showPage(page, [['Input', { value: 'a' }], ['Title', { text: { m: 'b', v: 'v_title' } }]], [{ name: 'v_title', type: 'string', value: 'one' }]);
+  const [title] = await nodeIds(page, 'Title');
+  await page.evaluate((id) => window.designer.select(id), title);
+  await expect(control(page, title)).toHaveClass(/dsg-sel/);
+  // the same view with another model: UI5 writes the title's element anew
+  await page.evaluate(() => window.designer.commit((d) => { d.attributes[0].value = 'two'; }));
+  await expect(control(page, title)).toHaveText('two');
+  await expect(control(page, title)).toHaveClass(/dsg-sel/);
+  // the toolbar lies over the control above
+  const tools = preview(page).locator('#dsg-tools');
+  await expect(tools).toBeVisible();
+  const at = await tools.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const input = document.querySelector('.sapMInput').getBoundingClientRect();
+    return { x: Math.max(r.left, input.left) + 6, y: (Math.max(r.top, input.top) + Math.min(r.bottom, input.bottom)) / 2, over: r.top < input.bottom && r.bottom > input.top };
+  });
+  expect(at.over).toBe(true);
+  await toCanvas(page, { type: 'dragover', x: at.x, y: at.y });
+  await expect(preview(page).locator('.sapMInput[class*="dsg-drop"]')).toHaveCount(1);
+});
+
+test('@render what UI5 reports of a view is still said once the view is there, and each time it comes back', async ({ designer: page }) => {
+  await showPage(page, [['Button', { text: 'Go' }]]);
+  const status = page.locator('#previewStatus');
+  await expect(status).toBeHidden();
+  const type = (v) => page.evaluate((value) => window.designer.commit((d) => {
+    const button = d.root.aggs.content[0].aggs.content[0];
+    if (value) button.props.type = { m: 's', v: value }; else delete button.props.type;
+  }), v);
+  for (let i = 0; i < 2; i += 1) {
+    await type('NoSuchType');
+    await expect(status).toContainText("'NoSuchType' is not valid");
+    await page.waitForTimeout(300);
+    await expect(status).toContainText("'NoSuchType' is not valid");
+    await type(null);
+    await expect(status).toBeHidden();
+  }
+});
+
+test('@render back in Edit the canvas shows the design\'s values, not what was typed in Try', async ({ designer: page }) => {
+  await showPage(page, [['Input', { value: { m: 'b', v: 'v_name' } }]], [{ name: 'v_name', type: 'string', value: 'Ann' }]);
+  const input = preview(page).locator('.sapMInput input');
+  await page.locator('[data-mode="interact"]').click();
+  await input.fill('Bob');
+  await input.press('Enter');
+  await page.locator('[data-mode="design"]').click();
+  await expect(input).toHaveValue('Ann');
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  test('a tap in Edit selects the button and does not press it, in Try it presses', async ({ designer: page }) => {
+    await showPage(page, [['Button', { text: 'Go' }]]);
+    await page.evaluate(() => window.designer.commit((d) => { d.root.aggs.content[0].aggs.content[0].events = { press: 'GO' }; }));
+    await waitRendered(page);
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.designer.select('root'));
+    const [button] = await nodeIds(page, 'Button');
+    const toast = preview(page).locator('.sapMMessageToast');
+    await control(page, button).tap();
+    await expect.poll(() => selected(page)).toBe(button);
+    await page.waitForTimeout(600);
+    // asked once: a toast goes away by itself
+    expect(await toast.count()).toBe(0);
+    await page.locator('[data-mode="interact"]').click();
+    await control(page, button).tap();
+    await expect(toast).toContainText('Event GO');
+  });
+});
+
 test('Tablet is 820px to the view: fitted into a narrower pane, and the bar says so', async ({ designer: page }) => {
   const note = page.locator('#fitNote');
   await expect(note).toBeHidden();
@@ -228,6 +378,22 @@ test('a UI5 that does not load is said at once, on the canvas and at the UI5 fie
   await page.goto('/index.html');
   await expect(page.locator('#previewStatus')).toContainText('did not load', { timeout: 10_000 });
   await expect(page.locator('#ui5version')).toHaveClass(/invalid/);
+});
+
+test('a canvas loaded while the one before still starts renders, in the appearance chosen meanwhile', async ({ designer: page, ui5 }) => {
+  await preview(page).locator('html').evaluate((el) => { el.dataset.gone = 'x'; });
+  await page.evaluate((v) => {
+    const field = document.querySelector('#ui5version');
+    field.value = v;
+    field.dispatchEvent(new Event('change'));
+    // nothing of the canvas is there yet: the editor turns dark, and the
+    // page that goes says it is ready at last
+    document.documentElement.dataset.theme = 'dark';
+    window.dispatchEvent(new MessageEvent('message', { source: document.querySelector('#preview').contentWindow, data: { source: 'dsg-preview', type: 'ready', version: '1.71.80', theme: 'sap_fiori_3', page: 'gone' } }));
+  }, ui5.startsWith('local') ? '/ui5/local/' : ui5);
+  await expect(preview(page).locator('html[data-gone]')).toHaveCount(0);
+  await waitRendered(page);
+  await expect.poll(() => preview(page).locator('html').evaluate(() => window.sap.ui.getCore().getConfiguration().getTheme())).toBe('sap_horizon_dark');
 });
 
 // what the Theme select offers, and what it says

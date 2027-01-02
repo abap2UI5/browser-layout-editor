@@ -33,6 +33,13 @@ sap.ui.define([
   var selectedLabel = '';
   var tools = null;
   var lastXml = null;
+  var lastModel = null; // as text: the view's own copy is the user's in Try
+  // the control the last click picked, until the designer has answered: it
+  // is under the pointer, and nothing scrolls to it
+  var justClicked = null;
+  // the next view shows another selection than this one (a control just
+  // inserted): it is scrolled to
+  var reveal = false;
 
   var PreviewController = Controller.extend('designer.PreviewController', {
     // every event of the view lands here: a toast, as on_event's would
@@ -66,16 +73,18 @@ sap.ui.define([
     return hit ? hit.id : null;
   }
   // the element of that node under `el`: its outermost one (a Button's
-  // inner parts carry its id too) - in a bound list the clone of the row
-  // that was hit, not the first
+  // inner parts carry its id too, some parts between them none) - in a
+  // bound list the clone of the row that was hit, not the first
   var NODE_ID = /(?:^|-)dsg\d+--(n[0-9a-z]+)/;
   function elementOf(el) {
     while (el && el !== document.body) {
       var m = el.id && NODE_ID.exec(el.id);
       if (m) {
-        var up = el.parentElement;
-        var n;
-        while (up && up !== document.body && up.id && (n = NODE_ID.exec(up.id)) && n[1] === m[1]) { el = up; up = el.parentElement; }
+        for (var up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+          var n = up.id && NODE_ID.exec(up.id);
+          if (n && n[1] !== m[1]) break;
+          if (n) el = up;
+        }
         return { id: m[1], el: el };
       }
       el = el.parentElement;
@@ -83,10 +92,24 @@ sap.ui.define([
     return null;
   }
 
+  // a control repeated per row is on the canvas once per row: the one that
+  // was clicked last is the one the frame and the toolbar sit on, by its
+  // element's id - with the view's id left open, for the next view has
+  // another one
+  var clickedRow = {};
+  function anyView(id) { return id.replace(/dsg\d+--/g, 'dsg--'); }
+  function thisView(id) { return id.replace(/dsg--/g, view.getId() + '--'); }
+
   function domOf(nodeId) {
     if (!nodeId || !view) return null;
     var prefix = view.getId() + '--' + nodeId;
-    return document.getElementById(prefix) || document.querySelector('[id^="' + prefix + '-"]');
+    return document.getElementById(prefix) || (clickedRow[nodeId] && document.getElementById(thisView(clickedRow[nodeId]))) ||
+      document.querySelector('[id^="' + prefix + '-"]');
+  }
+  // the element of the control under the pointer: of a repeated one the row
+  // the pointer is on
+  function domAt(hit) {
+    return hit && view ? document.getElementById(view.getId() + '--' + hit.id) || hit.el : null;
   }
 
   function mark(cls, el) {
@@ -154,6 +177,9 @@ sap.ui.define([
     var el = domOf(selected);
     if (!el || mode !== 'design') { tools.style.display = 'none'; return; }
     var r = el.getBoundingClientRect();
+    // scrolled off the canvas, or in the page without a place on it: a
+    // toolbar at the edge would sit on another control
+    if (!el.getClientRects().length || r.bottom < 0 || r.top > window.innerHeight) { tools.style.display = 'none'; return; }
     tools.firstChild.textContent = selectedLabel;
     tools.style.display = 'flex';
     var top = r.top - tools.offsetHeight - 4;
@@ -163,9 +189,43 @@ sap.ui.define([
   }
   window.addEventListener('scroll', function () {
     if (tools) placeTools();
-    post({ type: 'scroll' });
+    if (!keeping) post({ type: 'scroll' });
   }, true);
   window.addEventListener('resize', function () { if (tools) placeTools(); });
+  // UI5 renders a control again on its own - a value of the model changed,
+  // a form that lays itself out - and writes its element without the
+  // frame: it is drawn again, and the toolbar goes where the control is now
+  var redraw = null;
+  new MutationObserver(function () {
+    if (redraw || mode !== 'design' || !selected) return;
+    redraw = setTimeout(function () {
+      redraw = null;
+      var el = mode === 'design' ? domOf(selected) : null;
+      if (el && !el.classList.contains('dsg-sel')) highlight(false);
+      else if (tools) placeTools();
+    }, 50);
+  }).observe(document.getElementById('content'), { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+
+  // A render is a new view, and a new view starts at its top: what was
+  // scrolled in the old one is scrolled there again, or every letter typed
+  // for a control further down would take it off the screen
+  var keeping = false; // the designer hears of no scrolling meanwhile
+  function scrolled() {
+    var out = [];
+    var all = document.querySelectorAll('html, body, #content, #content *');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].scrollTop || all[i].scrollLeft) out.push({ el: all[i], id: anyView(all[i].id), top: all[i].scrollTop, left: all[i].scrollLeft });
+    }
+    return out;
+  }
+  function scrollAgain(list) {
+    list.forEach(function (s) {
+      var el = document.documentElement.contains(s.el) ? s.el : s.id && document.getElementById(thisView(s.id));
+      if (!el) return;
+      if (el.scrollTop !== s.top) el.scrollTop = s.top;
+      if (el.scrollLeft !== s.left) el.scrollLeft = s.left;
+    });
+  }
 
   // Every render ends - in a view on the canvas, or in an error the
   // designer shows - and releases the next one. Whatever throws on the way
@@ -174,20 +234,32 @@ sap.ui.define([
   // leave the canvas blank and every later edit unseen.
   var RENDER_TIMEOUT = 20000;
   var renderSeq = 0;
+  // what UI5 logged as an error of this view, each once: `rendered` clears
+  // the designer's line, so it is said again after it - of a view that only
+  // takes another model, what its XML brought up
+  var logged = [];
+  var xmlErrors = [];
+  function isRendered() {
+    post({ type: 'rendered' });
+    logged.forEach(function (text) { post({ type: 'ui5log', message: text }); });
+  }
   function render(msg) {
     if (rendering) { pending = msg; return; }
+    lastModel = JSON.stringify(msg.model);
     if (msg.xml === lastXml && view) {
       try {
+        logged = xmlErrors.slice();
         view.getModel().setData(msg.model);
         highlight(false);
         showError('');
-        post({ type: 'rendered' }); // the view on the canvas is the design's again
+        isRendered(); // the view on the canvas is the design's again
       } catch (err) {
         fail('The model does not apply', err);
       }
       return;
     }
     rendering = true;
+    logged = [];
     var seq = ++renderSeq;
     var done = false;
     function finish() {
@@ -221,20 +293,32 @@ sap.ui.define([
     promise.then(function (v) {
       if (done) { destroyView(v); return; } // timed out meanwhile: the next render owns the canvas
       try {
+        xmlErrors = logged.slice();
         sandboxSafeUploader();
         v.setModel(new JSONModel(msg.model));
+        var places = scrolled();
+        keeping = true;
         destroyView(view);
         view = v;
         lastXml = msg.xml;
+        // before the browser paints it, so nothing jumps
+        v.addEventDelegate({ onAfterRendering: function () { if (keeping && view === v) scrollAgain(places); } });
         v.placeAt('content');
         showError('');
-        post({ type: 'rendered' });
-        setTimeout(function () { highlight(false); }, 50);
+        isRendered();
+        setTimeout(function () {
+          if (view !== v) return;
+          scrollAgain(places);
+          highlight(reveal);
+          reveal = false;
+          setTimeout(function () { if (view === v) keeping = false; }, 50);
+        }, 50);
       } catch (err) {
         // the old view is gone or half replaced: say so, the next edit
         // renders anew
         // the new view goes; the old one, when it is still the one on
         // screen, stays the current view
+        keeping = false;
         destroyView(v);
         if (view === v || (view && view.bIsDestroyed)) view = null;
         lastXml = null;
@@ -329,6 +413,7 @@ sap.ui.define([
       describe(msg);
     } else if (msg.type === 'render') {
       mode = msg.mode || mode;
+      if ((msg.selected || null) !== selected) reveal = true;
       selected = msg.selected || null;
       also = msg.also || [];
       empty = msg.empty || [];
@@ -337,13 +422,18 @@ sap.ui.define([
     } else if (msg.type === 'defaults') {
       defaults(msg);
     } else if (msg.type === 'select') {
+      var inView = msg.selected === justClicked;
+      justClicked = null;
       selected = msg.selected;
       also = msg.also || [];
       selectedLabel = msg.label || '';
-      highlight(true);
+      if (!inView && !domOf(selected)) reveal = true; // back by Undo: in the next view
+      highlight(!inView);
     } else if (msg.type === 'dragover' || msg.type === 'dragleave' || msg.type === 'drop') {
       dragAt(msg);
     } else if (msg.type === 'mode') {
+      // back from Try: what was typed there is not the design's
+      if (mode !== 'design' && msg.mode === 'design' && view && view.getModel() && lastModel) view.getModel().setData(JSON.parse(lastModel));
       mode = msg.mode;
       mark('dsg-hover', null);
       highlight(false);
@@ -366,12 +456,24 @@ sap.ui.define([
         }
       }
       if (type === 'click') {
-        var id = nodeIdOf(e.target);
+        var at = elementOf(e.target);
+        var id = at && at.id;
         var extend = !!(e.ctrlKey || e.metaKey || e.shiftKey);
+        if (at) clickedRow[id] = anyView(at.el.id);
+        justClicked = id;
         if (id && !extend) { selected = id; also = []; highlight(false); }
         post({ type: 'select', id: id || 'root', extend: extend });
       }
     }, true);
+  });
+
+  // on a touch screen UI5 makes its press from the touch itself, before any
+  // click: it does not see it (not prevented - the finger still scrolls,
+  // and the click above still comes)
+  ['touchstart', 'touchend'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (mode === 'design' && !(tools && tools.contains(e.target))) e.stopPropagation();
+    }, { capture: true, passive: true });
   });
 
   // the context menu is the designer's, for the control under the pointer
@@ -386,7 +488,7 @@ sap.ui.define([
 
   document.addEventListener('mouseover', function (e) {
     if (mode !== 'design' || (tools && tools.contains(e.target))) return;
-    mark('dsg-hover', domOf(nodeIdOf(e.target)));
+    mark('dsg-hover', domAt(elementOf(e.target)));
   }, true);
 
   // where on the control the pointer is: the upper quarter means before
@@ -408,13 +510,13 @@ sap.ui.define([
   // designer's shield over the canvas (the frame is sandboxed, and the
   // browser drops nothing from the editor's page into it), as a point
   function dragOver(target, clientY) {
-    var el = domOf(nodeIdOf(target));
+    var el = domAt(elementOf(target));
     markDrop(el || document.getElementById('content'), dropZone({ clientY: clientY }, el));
   }
   function dropOn(target, clientY, data) {
     markDrop(null);
-    var id = nodeIdOf(target);
-    if (data && data.indexOf('dsg:') === 0) post({ type: 'drop', data: data, onId: id || 'root', zone: dropZone({ clientY: clientY }, domOf(id)) });
+    var hit = elementOf(target);
+    if (data && data.indexOf('dsg:') === 0) post({ type: 'drop', data: data, onId: hit ? hit.id : 'root', zone: dropZone({ clientY: clientY }, domAt(hit)) });
   }
   document.addEventListener('dragover', function (e) {
     e.preventDefault();
@@ -433,7 +535,8 @@ sap.ui.define([
     var x = Number(msg.x);
     var y = Number(msg.y);
     if (msg.type === 'dragleave' || isNaN(x) || isNaN(y)) { markDrop(null); return; }
-    var target = document.elementFromPoint(x, y);
+    // the toolbar lies over the view, the drag goes to what is under it
+    var target = document.elementsFromPoint(x, y).filter(function (el) { return !(tools && tools.contains(el)); })[0] || null;
     if (msg.type === 'drop') dropOn(target, y, String(msg.data || ''));
     else dragOver(target, y);
   }
@@ -456,15 +559,15 @@ sap.ui.define([
   // it cannot parse, a renderer that gave up) reaches the designer too -
   // the canvas may look fine or empty and nobody knows why
   sap.ui.require(['sap/base/Log'], function (Log) {
-    var seen = {};
     Log.addLogListener({
       onLogEntry: function (entry) {
         if (entry.level > Log.Level.ERROR) return;
         var text = String(entry.message || '');
         if (/Parameters: The following parameters|could not be loaded from|sap-ui-version\.json/.test(text)) return; // local trees, not the view
-        if (seen[text]) return;
-        seen[text] = true;
-        post({ type: 'ui5log', message: text.slice(0, 300) });
+        text = text.slice(0, 300);
+        if (logged.indexOf(text) >= 0) return;
+        logged.push(text);
+        post({ type: 'ui5log', message: text });
       },
     });
   });
@@ -506,9 +609,11 @@ sap.ui.define([
   });
 
   // `theme`: the one UI5 runs - its default, when it does not have the one
-  // asked for (Belize on a newer release)
+  // asked for (Belize on a newer release); `page`: this page load, so the
+  // editor tells a `ready` said twice from that of the next canvas
+  var page = Date.now().toString(36) + Math.random().toString(36).slice(2);
   function ready() {
-    post({ type: 'ready', version: sap.ui.version, theme: core.getConfiguration().getTheme() });
+    post({ type: 'ready', version: sap.ui.version, theme: core.getConfiguration().getTheme(), page: page });
   }
   // the editor may have started this frame before it listened (index.html):
   // it says hello once it does, and hears `ready` again
