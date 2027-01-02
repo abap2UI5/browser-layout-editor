@@ -333,6 +333,16 @@ test('a tree gets its nodes from a table with a table field, in one click', asyn
   await expect(page.locator('#issuesPanel')).not.toContainText('✕');
 });
 
+test('a MultiInput gets a token per row of a table, in one click', async ({ designer: page }) => {
+  await page.locator('.ins-item[data-type="MultiInput"]').click();
+  await expect(selectedType(page)).toHaveText('MultiInput');
+  await page.locator('#toast .toast-action', { hasText: 'Create table attribute' }).click();
+  // a token per row, with the row's text - not the starting token three times
+  await expect(preview(page).locator('.sapMToken')).toHaveCount(3);
+  await expect(preview(page).locator('.sapMToken').nth(1)).toContainText('B');
+  expect(await abapOf(page)).not.toContain('Token A');
+});
+
 test('a list inside a bound list repeats a table field of the row', async ({ designer: page }) => {
   await page.locator('.ins-item[data-type="Tree"]').click();
   await page.locator('#toast .toast-action').click();

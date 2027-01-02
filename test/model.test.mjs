@@ -118,6 +118,37 @@ test('a drop lands in the control when it takes it, else next to it, else higher
   assert.deepEqual(dropTarget(d, 'root', 'Page'), { parentId: 'root', agg: 'content', index: null });
 });
 
+test('a drop that goes higher up lands next to the branch it was dropped on, not in the header of the page', () => {
+  const d = createDesign();
+  const tbl = createNode('Table');
+  insertNode(d, tbl, page(d).id);
+  insertNode(d, createNode('Text'), page(d).id);
+  const header = tbl.aggs.columns[0].aggs.header[0];
+  // the text of a column header is selected, a click inserts a Button
+  assert.deepEqual(dropTarget(d, header.id, 'Button'), { parentId: page(d).id, agg: 'content', index: 2 });
+  assert.deepEqual(dropTarget(d, header.id, 'Column'), { parentId: tbl.id, agg: 'columns', index: 1 });
+  // and where the branch's aggregation does not take it, one that does
+  const bar = createNode('OverflowToolbar');
+  insertNode(d, bar, page(d).id, 'footer');
+  assert.deepEqual(dropTarget(d, bar.id, 'Table').agg, 'content');
+});
+
+test('the children of a control the catalogue does not know: a stored design keeps them, and a drop goes beside them', async () => {
+  const { fromXml } = await import('../src/xml.js');
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:html="http://www.w3.org/1999/xhtml"><Page><html:div><Text text="a"/></html:div></Page></mvc:View>', createDesign());
+  const before = toXml(d);
+  // what the editor does at every start with the design in the browser
+  normalizeDesign(d);
+  assert.equal(toXml(d), before);
+  const div = page(d).aggs.content[0];
+  for (const on of [div.id, div.aggs[''][0].id]) {
+    const t = dropTarget(d, on, 'Button');
+    assert.equal(t.parentId, div.id);
+    insertNode(d, createNode('Button'), t.parentId, t.agg, t.index);
+  }
+  assert.deepEqual(div.aggs[''].map((n) => n.type), ['Text', 'Button', 'Button']);
+});
+
 test('the row context of a template is the table its list repeats', () => {
   const d = createDesign();
   d.attributes = [table('t', ['A', 'B'], [{ A: '1', B: '2' }])];
@@ -157,6 +188,22 @@ test('a list bound by hand - with a sorter - repeats its rows too; the column of
   assert.match(errors(d)[0], /table:Column.label uses field T outside a bound list/);
 });
 
+test('binding any list of the catalogue to a table gives it one template of the row\'s fields', async () => {
+  const { CONTROLS } = await import('../src/catalog.js');
+  const { bindableAggs, hasOwnTemplate } = await import('../src/model.js');
+  for (const type of Object.keys(CONTROLS).filter((t) => bindableAggs({ type: t }).length)) {
+    const d = createDesign();
+    d.attributes = [table('t', ['KEY', 'TEXT'], [{ KEY: 'A', TEXT: 'a' }])];
+    const list = createNode(type);
+    const [agg] = bindableAggs(list);
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, agg, 't');
+    assert.deepEqual(validate(d).filter((i) => i.level !== 'info'), [], type);
+    assert.match(toXml(d), /\{KEY\}/, type);
+    assert.equal(hasOwnTemplate(list, agg, d), false, `${type}: bound anew without asking`);
+  }
+});
+
 test('attributes: usage, rename and the preview model', () => {
   const d = createDesign();
   d.attributes = [{ name: 'name', type: 'string', value: 'x' }, { name: 'n', type: 'int', value: '' }, { name: 'ok', type: 'bool', value: 'X' }];
@@ -180,6 +227,27 @@ test('an attribute named in an expression is used, and renamed with it', () => {
   assert.equal(attributeUsage(d, 'name'), 1);
   renameAttribute(d, 'name', 'title');
   assert.equal(text.props.text.v, '{= ${/TITLE} || ${/NAMES} }');
+});
+
+test('a renamed field is renamed in the bindings and the expressions of its rows, and nowhere else', async () => {
+  const { renameField } = await import('../src/model.js');
+  const d = createDesign();
+  d.attributes = [table('t', ['STATUS', 'STATUS2'], [{ STATUS: 'a', STATUS2: 'b' }]), table('other', ['STATUS'], [{ STATUS: 'c' }])];
+  const [lt, lo] = ['t', 'other'].map((name) => {
+    const list = createNode('List');
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, 'items', name);
+    return list.aggs.items[0];
+  });
+  const expression = "STATUS {= ${STATUS} === 'STATUS' } {STATUS2} {path: 'STATUS', formatter: '.f'} {parts: ['STATUS2', 'STATUS']} {/STATUS}";
+  lt.props.info = { m: 'x', v: expression };
+  lo.props.info = { m: 'x', v: expression };
+  renameField(d, 0, [], 0, 'STATE');
+  assert.equal(lt.props.title.v, 'STATE');
+  assert.equal(lt.props.info.v, "STATUS {= ${STATE} === 'STATUS' } {STATUS2} {path: 'STATE', formatter: '.f'} {parts: ['STATUS2', 'STATE']} {/STATUS}");
+  assert.equal(lo.props.title.v, 'STATUS');
+  assert.equal(lo.props.info.v, expression);
+  assert.deepEqual(d.attributes[0].rows, [{ STATUS2: 'b', STATE: 'a' }]);
 });
 
 test('an attribute may not take the name of a method of the class', () => {
@@ -622,6 +690,19 @@ test('several nodes move together, in the order of the view, before the node at 
   assert.deepEqual(p.aggs.content.map((n) => n.id), [b.id, a.id, c.id, e.id, box.id]);
   // never into one of the moved
   assert.equal(moveNodes(d, [box.id, b.id], box.id, 'items', null), null);
+});
+
+test('several nodes of one list change places there, also where the catalogue would not put them', async () => {
+  const { moveNodes } = await import('../src/model.js');
+  const d = createDesign();
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  // as an import brings it: items of a library the catalogue does not know
+  list.aggs.items = ['a', 'b', 'c'].map((t) => ({ ...createNode('Text', { props: { text: t } }), type: 'my:Item' }));
+  const [a, b, c] = list.aggs.items;
+  moveNodes(d, [a.id, b.id], list.id, 'items', null);
+  assert.deepEqual(list.aggs.items, [c, a, b]);
+  assert.throws(() => moveNodes(d, [page(d).aggs.content[0].id], list.id, 'items', null));
 });
 
 test('"Build a template" is offered only where it replaces nothing built by hand and has a table to build from', () => {
