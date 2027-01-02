@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createDesign, createNode, insertNode, removeNode, moveNode, shiftNode, duplicateNode, dropTarget, findNode,
+  renameFieldPath, createDesign, createNode, insertNode, removeNode, moveNode, shiftNode, duplicateNode, dropTarget, findNode,
   rowContext, aggAccepts, bindListToTable, unbindList, validate, previewModel, typeName, attributeFits, renameAttribute, attributeUsage, collectEvents, normalizeDesign,
 } from '../src/model.js';
 import { generateClass } from '../src/abap.js';
@@ -156,6 +156,22 @@ test('an attribute named in an expression is used, and renamed with it', () => {
   assert.equal(attributeUsage(d, 'name'), 1);
   renameAttribute(d, 'name', 'title');
   assert.equal(text.props.text.v, '{= ${/TITLE} || ${/NAMES} }');
+});
+
+test('a field renamed in an expression: its path, never a text that spells the same', () => {
+  const to = (text) => renameFieldPath(text, 'PRICE', 'COST');
+  assert.equal(to("{= ${PRICE} > 100 ? 'PRICE' : ${PRICE_NET} }"), "{= ${COST} > 100 ? 'PRICE' : ${PRICE_NET} }");
+  assert.equal(to("{ path: 'PRICE', type: 'sap.ui.model.type.Float' }"), "{ path: 'COST', type: 'sap.ui.model.type.Float' }");
+  assert.equal(to('{PRICE} {/PRICE}'), '{COST} {/PRICE}');
+});
+
+test('an expression that names an attribute the class has not is said', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 'name', type: 'string', value: '' }];
+  const text = createNode('Text');
+  text.props.text = { m: 'x', v: "{= ${/NAME} + ${/GONE} + ${/GONE} + ${device>/system/phone} + '/NO' }" };
+  insertNode(d, text, page(d).id);
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'text').map((i) => i.text), ['Text.text names /GONE, which is not an attribute - it stays empty']);
 });
 
 test('an attribute may not take the name of a method of the class', () => {

@@ -815,6 +815,12 @@ export function renameAttribute(design, from, to) {
   });
 }
 
+// a renamed field in an expression of its row: {NAME}, {= ${NAME} > 0 },
+// {path:'NAME'} - a path, never a text that spells the same
+export function renameFieldPath(text, from, to) {
+  return String(text).replace(new RegExp(`(\\{\\s*|\\bpath\\s*:\\s*['"])${from.replace(/[^\w]/g, '')}(?=\\s*[}/'"])`, 'g'), `$1${to}`);
+}
+
 // ------------------------------------------------------------- validation
 
 // the names the generated class uses itself - its methods included: an
@@ -913,6 +919,7 @@ export function validate(design) {
       if (w) issues.push({ level: 'warning', text: `${where}: ${w}` });
     }
   }
+  const sent = new Set([...names, ...((design.abap && design.abap.declared) || [])].map((name) => name.toUpperCase()));
   walk(design.root, (n, parent, agg) => {
     const nodeDef = getControl(n.type);
     // a prefix the View cannot declare: the view does not load
@@ -929,6 +936,15 @@ export function validate(design) {
         // a number or an enum value UI5 cannot parse fails the view; a size
         // or a flag it logs and replaces by the default
         if (w) issues.push({ level: ['int', 'float', 'enum'].includes(pd.type) ? 'error' : 'warning', text: `${n.type}.${p}: ${w}`, node: n.id, prop: p, fix: { kind: 'resetProp', node: n.id, prop: p, label: 'Reset to default' } });
+      }
+      if (v.m === 'x') {
+        // {/NAME}, {= ${/NAME} }, {path:'/NAME'}: the class sends the data of
+        // its attributes, in upper case, and nothing else. An opened class
+        // may declare one the Data tab has not
+        const paths = [...String(v.v ?? '').matchAll(/(?:\{\s*|\bpath\s*:\s*['"])\/([A-Za-z0-9_]+)/g)].map((m) => m[1]);
+        for (const name of new Set(paths)) {
+          if (!sent.has(name)) issues.push({ level: 'warning', text: `${n.type}.${p} names /${name}, which is not an attribute - it stays empty`, node: n.id, prop: p });
+        }
       }
       if (v.m === 'b' && !names.has(v.v)) {
         const isAgg = bindableAggs(n).includes(p);
