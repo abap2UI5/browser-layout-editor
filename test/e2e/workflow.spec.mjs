@@ -96,6 +96,46 @@ test('an event name the design has already is offered again', async ({ designer:
   await expect(page.locator('#inspector .event input').first()).toHaveAttribute('list', 'eventNames');
 });
 
+test('an event is named after the text as it is now, by a name the class can have', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[1]);
+  const press = page.getByLabel('Event press');
+  const suggested = async (text) => {
+    await press.fill('');
+    await prop(page, 'text').locator('.val input').fill(text);
+    await press.focus();
+    await page.keyboard.press('Enter');
+    return press.inputValue();
+  };
+  expect(await suggested('Send order')).toBe('SEND_ORDER');
+  expect(await suggested('1. Check, 2. send')).toBe('CHECK_2_SEND');
+  const long = await suggested('I have read and understood the terms and conditions of this shop');
+  expect(long).toMatch(/^I_HAVE_READ[A-Z_]*[A-Z]$/);
+  expect(long.length).toBeLessThanOrEqual(30);
+  // a name that cannot be one is marked when the panel is drawn anew, too
+  await press.fill('1X');
+  await expect(press).toHaveClass(/invalid/);
+  await prop(page, 'enabled').locator('.val select').selectOption('false');
+  await expect(prop(page, 'enabled')).toHaveClass(/set/);
+  await expect(press).toHaveClass(/invalid/);
+  await expect(press).toHaveAttribute('title', /starting with a letter/);
+});
+
+test('a group of the properties the user closed stays closed after an edit', async ({ designer: page }) => {
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[0]);
+  const group = page.locator('#inspector details', { has: page.getByRole('heading', { name: 'Appearance' }) });
+  await group.locator('summary').click();
+  await prop(page, 'enabled').locator('.val select').selectOption('false');
+  await expect(prop(page, 'enabled')).toHaveClass(/set/);
+  await expect(group).not.toHaveAttribute('open');
+  // what the filter finds is never behind a closed group
+  await page.getByLabel('Filter properties').fill('width');
+  await expect(prop(page, 'width')).toBeVisible();
+  await page.getByLabel('Filter properties').fill('');
+  await expect(group).not.toHaveAttribute('open');
+  await group.locator('summary').click();
+  await expect(prop(page, 'width')).toBeVisible();
+});
+
 test('an input method composes into the property filter and into an event name', async ({ designer: page }) => {
   await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[1]);
   const cdp = await page.context().newCDPSession(page);

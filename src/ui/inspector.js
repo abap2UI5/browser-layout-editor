@@ -175,8 +175,14 @@ export function renderInspector({ keepHead } = {}) {
   if (!head) restoreFocus(box, focus);
 }
 
+// the groups the user opened or closed stay so when the panel is drawn
+// anew - while the filter searches, all of them are open
+const folded = new Map();
+
 function group(title, body, open = true) {
-  return h('details', { class: 'group', open: open ? 'open' : null }, h('summary', {}, h('h2', { text: title })), h('div', { class: 'gbody' }, body));
+  const searching = state.inspector.filter.trim() || state.inspector.onlySet;
+  return h('details', { class: 'group', 'data-group': title, open: searching || (folded.has(title) ? !folded.get(title) : open) ? 'open' : null },
+    h('summary', { 'data-focus': `group-${title}`, onclick: (e) => { folded.set(title, e.currentTarget.parentElement.open); } }, h('h2', { text: title })), h('div', { class: 'gbody' }, body));
 }
 
 function isSet(v) {
@@ -187,9 +193,14 @@ const eventName = (text) => text.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
 
 function eventRow(node, ev) {
   const val = node.events[ev] || '';
+  const bad = val && checkEventName(val);
   const inp = h('input', {
     value: val,
+    class: bad ? 'invalid' : null,
+    title: bad || null,
     placeholder: suggestEvent(node, ev),
+    // named after the text as it is by now: it may have been typed since
+    onfocus: (e) => { e.target.placeholder = suggestEvent(node, ev); },
     spellcheck: 'false',
     'aria-label': `Event ${ev}`,
     'data-focus': `ev-${ev}`,
@@ -205,7 +216,9 @@ function eventRow(node, ev) {
         e.target.value = v;
         try { e.target.setSelectionRange(at, at); } catch { /* not focused */ }
       }
-      e.target.classList.toggle('invalid', !!v && !!checkEventName(v));
+      const w = v ? checkEventName(v) : null;
+      e.target.classList.toggle('invalid', !!w);
+      e.target.title = w || '';
       commit((dd) => {
         const n = findNode(dd.root, node.id).node;
         if (v) n.events[ev] = v; else delete n.events[ev];
@@ -229,7 +242,9 @@ function eventRow(node, ev) {
 function suggestEvent(node, ev) {
   const t = splitType(node.type).name.toUpperCase();
   const p = node.props.text && node.props.text.m === 's' ? node.props.text.v : '';
-  const base = p ? p.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '') : t;
+  // a name the class can have: it starts with a letter, and a long text
+  // leaves room for the event's own name
+  const base = p ? p.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^[^A-Z]+/, '').slice(0, 30).replace(/_$/, '') : t;
   return ev === 'press' ? (base || t) : `${base || t}_${ev.toUpperCase()}`;
 }
 
@@ -431,7 +446,7 @@ export function focusProp(p) {
   const row = $('#inspector').querySelector(`.prop[data-prop="${CSS.escape(p)}"]`);
   if (!row) return;
   const g = row.closest('details');
-  if (g) g.open = true;
+  if (g) { g.open = true; folded.set(g.dataset.group, false); }
   row.scrollIntoView({ block: 'center' });
   row.classList.add('flash');
   setTimeout(() => row.classList.remove('flash'), 1200);
