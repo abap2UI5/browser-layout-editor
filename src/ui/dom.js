@@ -27,6 +27,11 @@ export function options(values, selected, labels = {}) {
   return values.map((v) => h('option', { value: v, selected: v === selected ? 'selected' : null, text: labels[v] ?? v }));
 }
 
+// A key that belongs to an input method (Japanese, Chinese, …) while it
+// composes: its Enter takes the word, its Escape drops it - neither is the
+// editor's. Safari ends the composition before that key, 229 tells it there.
+export const composing = (e) => !!e.isComposing || e.keyCode === 229;
+
 let toastTimer = null;
 
 // The bar's status line (index.html, #statusText): what was last done, in

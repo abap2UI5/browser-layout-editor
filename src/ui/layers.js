@@ -2,7 +2,7 @@
 // the breadcrumbs below the canvas.
 import { getControl } from '../catalog.js';
 import { canHaveChildren, aggNames, findNode, walk } from '../model.js';
-import { state, select, ancestors, tryMode } from './store.js';
+import { state, select, selectMany, selectedIds, ancestors, tryMode } from './store.js';
 import { $, h, displayType, nodeLabel } from './dom.js';
 import { handleDrop } from './edit.js';
 import { openContextMenu } from './context.js';
@@ -43,7 +43,7 @@ export function renderLayers() {
     const el = h('div', {
       class: `lrow${state.selected === node.id ? ' sel' : ''}${also ? ' sel also' : ''}`,
       role: 'treeitem',
-      tabindex: state.selected === node.id ? '0' : '-1',
+      tabindex: '-1',
       'aria-selected': state.selected === node.id || also ? 'true' : 'false',
       'aria-expanded': kids ? String(!collapsed) : null,
       'aria-level': String(depth + 1),
@@ -51,8 +51,10 @@ export function renderLayers() {
       // nothing is moved in Try (changesDesign( ) in store.js)
       draggable: isRoot || tryMode() ? null : 'true',
       'data-id': node.id,
-      // Ctrl or Shift: the control joins the selection, or leaves it
-      onclick: (e) => { e.stopPropagation(); select(node.id, { extend: e.ctrlKey || e.metaKey || e.shiftKey }); },
+      // Ctrl or Shift: the control joins the selection, or leaves it. Code
+      // marked before is not what Ctrl+C copies then - a click on what can
+      // be dragged does not take the mark away by itself
+      onclick: (e) => { e.stopPropagation(); getSelection().removeAllRanges(); select(node.id, { extend: e.ctrlKey || e.metaKey || e.shiftKey }); },
       // a selected row drags the whole selection along
       ondragstart: (e) => {
         e.stopPropagation();
@@ -73,7 +75,10 @@ export function renderLayers() {
         if (!kids) return;
         if (show) return;
         if (collapsed) state.collapsed.delete(node.id); else state.collapsed.add(node.id);
+        // the branch clicked stays where it is, wherever the selection is
+        state.layersNoScroll = true;
         renderLayers();
+        state.layersNoScroll = false;
       },
     }),
     h('span', { class: 'ltype', text: isRoot ? 'View' : displayType(node.type) }),
@@ -116,7 +121,13 @@ export function renderLayers() {
   // the row of the control the properties show, not another selected one
   const sel = box.querySelector('.lrow.sel:not(.also)');
   if (sel && !state.layersNoScroll) sel.scrollIntoView({ block: 'nearest' });
-  if (sel && (state.focusLayers || focused)) sel.focus({ preventScroll: true });
+  // the one row Tab reaches and the arrows start from: the selected one, or
+  // - filtered out, or in a branch collapsed by its caret - what holds it
+  let at = sel;
+  if (!at) for (const a of ancestors(state.selected)) at = box.querySelector(`.lrow[data-id="${CSS.escape(a.id)}"]`) || at;
+  at = at || box.querySelector('.lrow[data-id]');
+  if (at) at.tabIndex = 0;
+  if (at && (state.focusLayers || focused)) at.focus({ preventScroll: true });
   state.focusLayers = false;
 }
 
@@ -130,31 +141,48 @@ function typeahead(rows, i, key) {
   typedAt = now;
   const text = (r) => `${r.querySelector('.ltype')?.textContent || ''}`.toLowerCase();
   const label = (r) => `${r.querySelector('.lmeta')?.textContent || ''}`.toLowerCase();
-  // a word in progress may stay on this row; a new letter goes on
-  const from = typed.length > 1 ? i : i + 1;
-  for (let k = 0; k < rows.length; k++) {
-    const r = rows[(from + k) % rows.length];
-    if (text(r).startsWith(typed) || label(r).startsWith(typed)) return rows.indexOf(r);
-  }
-  return -1;
+  const find = (word, from) => {
+    for (let k = 0; k < rows.length; k++) {
+      const r = rows[(from + k) % rows.length];
+      if (text(r).startsWith(word) || label(r).startsWith(word)) return rows.indexOf(r);
+    }
+    return -1;
+  };
+  // a word in progress may stay on this row; a new letter goes on - and so
+  // does the same letter again, which is no word
+  const j = find(typed, typed.length > 1 ? i : i + 1);
+  return j < 0 && [...typed].every((c) => c === typed[0]) ? find(typed[0], i + 1) : j;
 }
 
 // the keys of the outline: up and down walk the visible rows, left
 // collapses or goes to the parent, right expands or goes to the first
-// child, Enter opens the properties
+// child, Enter opens the properties; with Shift, up and down take the next
+// row into the selection, or back out of it
 export function onLayersKey(e) {
   // Ctrl, Alt and Meta with an arrow are the editor's (move, parent)
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const rows = [...$('#layers').querySelectorAll('.lrow[data-id]')];
-  const i = rows.findIndex((r) => r.dataset.id === state.selected);
+  let i = rows.findIndex((r) => r.dataset.id === state.selected);
+  // the selected one is filtered out or in a collapsed branch: from the row
+  // that has the focus for it
+  if (i < 0) i = rows.findIndex((r) => r.tabIndex === 0);
   if (i < 0) return;
+  const id = rows[i].dataset.id;
   const go = (j) => { if (rows[j]) { state.focusLayers = true; select(rows[j].dataset.id); } };
-  const node = findNode(state.design.root, state.selected);
+  const walkTo = (j) => {
+    const to = rows[j] && rows[j].dataset.id;
+    if (!e.shiftKey || !to || to === 'root' || state.selected === 'root') { go(j); return; }
+    const all = selectedIds();
+    const back = all.includes(to);
+    state.focusLayers = true;
+    selectMany([...all.filter((x) => x !== to && !(back && x === id)), to]);
+  };
+  const node = findNode(state.design.root, id);
   // under a filter every branch shows open: the arrows only walk
   const filtering = !!(state.layersFilter || '').trim();
   const open = node && !filtering && rows[i].getAttribute('aria-expanded') === 'true';
-  if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); go(i - 1); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); walkTo(i + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); walkTo(i - 1); }
   else if (e.key === 'Home') { e.preventDefault(); go(0); }
   else if (e.key === 'End') { e.preventDefault(); go(rows.length - 1); }
   else if (e.key.length === 1 && /[\p{L}\p{N}]/u.test(e.key)) {
@@ -163,11 +191,11 @@ export function onLayersKey(e) {
   }
   else if (e.key === 'ArrowLeft') {
     e.preventDefault();
-    if (open) { state.collapsed.add(state.selected); state.focusLayers = true; renderLayers(); }
+    if (open) { state.collapsed.add(id); state.focusLayers = true; renderLayers(); }
     else if (node && node.parent) go(rows.findIndex((r) => r.dataset.id === node.parent.id));
   } else if (e.key === 'ArrowRight') {
     e.preventDefault();
-    if (!filtering && rows[i].getAttribute('aria-expanded') === 'false') { state.collapsed.delete(state.selected); state.focusLayers = true; renderLayers(); }
+    if (!filtering && rows[i].getAttribute('aria-expanded') === 'false') { state.collapsed.delete(id); state.focusLayers = true; renderLayers(); }
     else if (open || (filtering && rows[i].hasAttribute('aria-expanded'))) go(i + 1);
   } else if (e.key === 'Enter') {
     e.preventDefault();
@@ -222,6 +250,7 @@ function wireAggDrop(el, node, agg) {
 
 export function renderCrumbs() {
   const box = $('#crumbs');
+  const focused = box.contains(document.activeElement);
   box.replaceChildren();
   const hit = findNode(state.design.root, state.selected);
   const path = hit ? [...ancestors(state.selected), hit.node] : [state.design.root];
@@ -234,4 +263,5 @@ export function renderCrumbs() {
       onclick: () => select(n.id),
     }));
   });
+  if (focused) box.querySelector('.cur')?.focus();
 }

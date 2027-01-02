@@ -285,6 +285,14 @@ function describeUnknown() {
   for (const c of todo) describeControl(c).then(() => emitChange()).catch(() => {});
 }
 
+// A control picked on the canvas, which cannot take the focus itself: a
+// field of the editor would keep it, and Delete would eat its text instead
+// of the control; code left marked would be what Ctrl+C copies
+function takeKeys() {
+  if (document.activeElement) document.activeElement.blur();
+  getSelection().removeAllRanges();
+}
+
 window.addEventListener('message', (e) => {
   const msg = e.data || {};
   if (msg.source !== 'dsg-preview' || e.source !== $('#preview').contentWindow) return;
@@ -312,9 +320,7 @@ window.addEventListener('message', (e) => {
     d.resolve(d.type);
   } else if (msg.type === 'select') {
     closeContextMenu();
-    // the canvas cannot take the focus itself: a field of the editor would
-    // keep it, and Delete would eat its text instead of the control
-    if (document.activeElement) document.activeElement.blur();
+    takeKeys();
     select(msg.id, { extend: !!msg.extend });
   } else if (msg.type === 'defaults') {
     const a = asking.get(msg.key);
@@ -334,6 +340,7 @@ window.addEventListener('message', (e) => {
   } else if (msg.type === 'context') {
     // the frame's coordinates, on the editor's page
     const at = frameToPage(msg.x, msg.y);
+    takeKeys();
     openContextMenu(at.x, at.y, msg.id);
   } else if (msg.type === 'action') {
     onToolbarAction(msg.action, msg.id);

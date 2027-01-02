@@ -146,7 +146,8 @@ Also in the editor:
   by arrow key too. **?** opens the help: what the editor does, and every
   shortcut (also *File*, *Help*).
 - **Several controls at once**: Ctrl+click (or Shift+click) on the canvas,
-  in the outline or in the code adds a control to the selection. Delete,
+  in the outline or in the code adds a control to the selection, and so do
+  **Shift+↑ / Shift+↓** in the outline. Delete,
   duplicate, move, copy and cut act on all of them; *Wrap in…* puts
   controls side by side into a new VBox, HBox, FlexBox or Panel. Selected
   rows of the outline drag together.
