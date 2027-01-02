@@ -33,8 +33,8 @@ The product is the generated class. It must:
 
 - A control or property added to `src/catalog.js` is checked against
   `test/ui5-1.71.json`. A new control needs `npm run ui5:metadata` (with a
-  1.71 tree, see README) so its metadata is in the file. Never write the
-  metadata by hand.
+  1.71 tree, see README) so its metadata is in the file; the tool refuses a
+  tree of another release. Never write the metadata by hand.
 - A control inserted by class name (`RUNTIME` in `src/catalog.js`) comes
   from the UI5 runtime of the canvas through `runtimeDef( )`; it is never
   written into `CONTROLS` and never checked against 1.71. Everything that
@@ -148,8 +148,9 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
   `shell.css` (`PALETTE` in the test says which token is which), from
   `PLAYGROUND_DIR` or the playground's `main` on GitHub; it skips, and says
   why, when neither can be read.
-- The bar's order: brand, the tool's name (the menu of all four, filled
-  from `TOOLS` by `src/ui/tools.js`), undo and redo; at the right end
+- The bar's order: brand, the tool's name (the menu of the abap2UI5 sites
+  and the four tools, filled from `PROJECTS` by `src/ui/tools.js`), undo
+  and redo; at the right end the command palette, *File ▾*,
   *Export ▾*, ⛶ (full screen) and the appearance switch, the last control.
 - One word for one thing (`WORDS`): *Design | Split | Code* and *Edit |
   Try* on the stage, *Problems* in the drawer, *Drafts* for the copies kept
@@ -175,8 +176,10 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
   problems are a link to their list. Never a second place that says what
   happened.
 - Below 820px one pane at a time behind the pills *Controls | Design |
-  Code | Properties* (`src/ui/phone.js`, `.workspace[data-pane]`); the bar
-  drops the word "abap2UI5" there, as the other tools do.
+  Code | Props* (`src/ui/phone.js`, `.workspace[data-pane]`); the bar
+  drops the word "abap2UI5" there, as the other tools do, and its menus
+  and fields open in one sheet (`phoneSheet( )`) - the same elements,
+  moved there and back, never copies.
 - The first visit gets the playground's hint strip, `FIRST_STEPS` with four
   chips that act (`src/ui/first-steps.js`), under the canvas and never
   over the view; closed once, closed for good,
@@ -203,7 +206,7 @@ there.
 | Command | What |
 |---|---|
 | `npm run serve` | The designer on http://127.0.0.1:8080/ |
-| `npm test` | Unit tests (catalogue vs. 1.71, class format, chain vs. builder model, import, the vendored chain writer, `index.html` against the modules it preloads and the canvas it starts, `family.js` and the palette vs. the playground - `PLAYGROUND_DIR=<checkout>` to compare with a local one) |
+| `npm test` | Unit tests (catalogue vs. 1.71, class format, chain vs. builder model, import, the vendored chain writer, `index.html` against the modules it preloads and the canvas it starts, the tooling and the workflows, `family.js` and the palette vs. the playground - `PLAYGROUND_DIR=<checkout>` to compare with a local one) |
 | `npm run check:abap` | abap2UI5 linter over the generated classes |
 | `npm run check:abap702` | abaplint at v702 over the generated 7.02 classes (also part of `npm test`) |
 | `npm run verify:abap` | Transpile and run the generated classes on abap2UI5 |
@@ -231,4 +234,12 @@ each through a pull request - never move one by hand without its gate.
 - A bump that turns a check red is fixed in the bump's PR - in the
   generator, the catalogue or the tool - not by an exclusion in
   `abap2ui5lint.jsonc`.
-- A new workflow pins its actions to commits (`uses: owner/action@<sha> # vX.Y.Z`).
+- A new workflow pins its actions to commits (`uses: owner/action@<sha> # vX.Y.Z`);
+  `test/repo.test.mjs` holds every workflow to it.
+
+## Publishing
+
+`pages.yaml` publishes a push to `main` after its `test` run was green -
+the commit tested, and only while it is main's newest. It copies the files
+it names: a new file or folder the editor loads goes into its `cp` line
+(`test/repo.test.mjs`).
