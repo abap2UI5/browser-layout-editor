@@ -266,6 +266,46 @@ function asExpression(value) {
   return value.v;
 }
 
+// What a property held in each kind of value, as long as the editor is
+// open: switching the kind back brings the text, the binding or the
+// expression back instead of an empty field
+const kept = new Map();
+const keptOf = (id, p) => {
+  const key = `${state.doc}:${id}:${p}`;
+  if (!kept.has(key)) kept.set(key, {});
+  return kept.get(key);
+};
+
+// the property in another kind of value: what it says now where the new
+// kind can say it, else what it was in that kind before, else the first
+// attribute or field that fits
+function switchKind(d, n, p, def, to, ctx) {
+  const was = n.props[p];
+  const before = keptOf(n.id, p);
+  const written = was && was.m === 'x' ? was.v || '' : '';
+  const path = /^\{(\/?)(\w+)\}$/.exec(written);
+  if (!was || was.m === 's') before.s = was && was.v;
+  // of an expression only what somebody wrote: a mere path or text is
+  // made again from the binding or the text
+  else if (was.m !== 'x') before[was.m] = was.v;
+  else if (/[{}]/.test(written) && !path) before.x = written;
+  if (to === 's') {
+    // bound since before the editor was open: the text the binding shows
+    const attr = was && was.m === 'b' && !('s' in before) ? d.attributes.find((a) => a.name === was.v && a.type !== 'table') : null;
+    const shown = attr && !checkStatic(def, String(attr.value ?? '')) ? String(attr.value ?? '') : '';
+    const v = (/[{}]/.test(written) ? '' : written) || before.s || shown;
+    if (v) n.props[p] = { m: 's', v }; else delete n.props[p];
+  } else if (to === 'x') {
+    n.props[p] = { m: 'x', v: before.x || asExpression(was) };
+  } else {
+    const all = (to === 'b' ? d.attributes : ctx ? ctx.fields : []).filter((a) => a.type !== 'table');
+    const named = path && !!path[1] === (to === 'b') ? path[2].toUpperCase() : null;
+    const hit = all.find((a) => a.name.toUpperCase() === named) || all.find((a) => a.name === before[to])
+      || all.find((a) => attributeFits(def, a.type)) || (to === 'f' ? all[0] : null);
+    n.props[p] = { m: to, v: hit ? hit.name : '' };
+  }
+}
+
 function propRow(node, p, def, ctx, dflt) {
   const d = state.design;
   const value = node.props[p];
@@ -279,15 +319,7 @@ function propRow(node, p, def, ctx, dflt) {
     title: KIND_TITLE,
     'aria-label': `${p}: kind of value`,
     'data-focus': `p-${p}-kind`,
-    onchange: (e) => update((n) => {
-      const mm = e.target.value;
-      if (mm === 's') delete n.props[p];
-      else if (mm === 'b') {
-        const fits = d.attributes.filter((a) => attributeFits(def, a.type));
-        n.props[p] = { m: 'b', v: fits[0] ? fits[0].name : '' };
-      } else if (mm === 'f') n.props[p] = { m: 'f', v: ctx && ctx.fields[0] ? ctx.fields[0].name : '' };
-      else n.props[p] = { m: 'x', v: asExpression(value) };
-    }),
+    onchange: (e) => commit((dd) => { switchKind(dd, findNode(dd.root, node.id).node, p, def, e.target.value, ctx); }),
   }, options(Object.keys(kinds), m, kinds));
 
   let editor;
@@ -353,7 +385,13 @@ function propRow(node, p, def, ctx, dflt) {
 }
 
 function newAttrFor(node, p, def) {
-  commit((d) => { newAttributeFor(d, node.id, p, def); });
+  commit((d) => {
+    // a text switched to @ is what the new attribute starts with
+    const n = findNode(d.root, node.id).node;
+    const text = keptOf(n.id, p).s;
+    if (text) n.props[p] = { m: 's', v: text };
+    newAttributeFor(d, n.id, p, def);
+  });
   toast('Attribute created on the Data tab');
 }
 

@@ -102,6 +102,40 @@ test('the properties show the default of the canvas\'s UI5', async ({ designer: 
   await expect(prop(page, 'enabled').locator('.val select option').first()).toHaveText('— default (true) —');
 });
 
+test('a property switched to another kind of value keeps what it said', async ({ designer: page }) => {
+  const button = (await nodeIds(page, 'Button'))[0];
+  await page.evaluate((id) => window.designer.select(id), button);
+  const text = () => page.evaluate((id) => {
+    const walk = (n) => { if (n.id === id) return n; for (const l of Object.values(n.aggs || {})) for (const c of l) { const r = walk(c); if (r) return r; } return null; };
+    return walk(window.designer.state.design.root).props.text;
+  }, button);
+  const kind = prop(page, 'text').locator('.kind');
+  const field = prop(page, 'text').locator('.val input');
+  // what was typed just now, not what the panel was drawn with
+  await field.fill('Send order');
+  await kind.selectOption('x');
+  expect(await text()).toEqual({ m: 'x', v: 'Send order' });
+  await field.fill('{= ${/NAME} ? 1 : 2 }');
+  await kind.selectOption('b');
+  await expect(prop(page, 'text').locator('.val select')).toHaveValue('name');
+  await kind.selectOption('s');
+  await expect(field).toHaveValue('Send order');
+  await kind.selectOption('x');
+  await expect(field).toHaveValue('{= ${/NAME} ? 1 : 2 }');
+  // a path becomes the binding it names
+  await field.fill('{/CITY}');
+  await kind.selectOption('b');
+  await expect(prop(page, 'text').locator('.val select')).toHaveValue('city');
+  // a new attribute starts with the text
+  await prop(page, 'text').getByRole('button', { name: 'New attribute' }).click();
+  expect(await text()).toEqual({ m: 'b', v: 'button_text' });
+  expect(await page.evaluate(() => window.designer.state.design.attributes.find((a) => a.name === 'button_text').value)).toBe('Send order');
+  // a binding that was there from the start: the text it shows
+  await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Input'))[0]);
+  await prop(page, 'value').locator('.kind').selectOption('s');
+  await expect(prop(page, 'value').locator('.val input')).toHaveValue('Jane Doe');
+});
+
 test('the outline filter shows the matches and the way to them', async ({ designer: page }) => {
   await page.getByRole('tab', { name: 'Outline' }).click();
   await page.locator('#layersFilter').fill('switch');
