@@ -62,6 +62,19 @@ test('an open aggregation is one UI5 takes any control in', () => {
   }
 });
 
+test('every entry field of the palette can show what a check says about it', () => {
+  for (const [key, c] of Object.entries(CONTROLS)) {
+    if (c.category !== 'Input') continue;
+    for (const p of ['required', 'valueState', 'valueStateText']) assert.ok(!ui5.controls[key].props[p] || c.props[p], `${key}.${p}`);
+  }
+});
+
+// decorative is UI5's default, and leaves the alt text out: a new picture,
+// without a source yet, took no room and had nothing to click
+test('a new picture shows its alt text', () => {
+  assert.deepEqual(CONTROLS.Image.init.props, { alt: 'Picture', decorative: 'false' });
+});
+
 // UI5 documents it as not supported there: it is ignored, with a warning
 test('a date range gets its format from displayFormat, the one UI5 reads', () => {
   const c = CONTROLS.DateRangeSelection;
