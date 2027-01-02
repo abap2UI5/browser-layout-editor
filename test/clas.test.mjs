@@ -809,6 +809,18 @@ const selfNaming = () => {
     .replace('      view_display( ).\n', '      view_display( ).\n      DATA(lo_copy) = NEW zcl_self( ). " zcl_self, again\n      DATA(lv_name) = zcl_self=>c_name.\n');
 };
 
+test('a view longer than a system up to 7.40 takes in one statement is said', () => {
+  const said = (release, controls) => {
+    const d = createDesign();
+    d.release = release;
+    for (let i = 0; i < controls; i++) insertNode(d, createNode('Text', { props: { text: `text ${i} `.repeat(8) } }), d.root.aggs.content[0].id);
+    return problems(d).filter((p) => /one ABAP statement/.test(p.text)).map((p) => p.level);
+  };
+  assert.deepEqual(said('', 300), ['warning']);
+  assert.deepEqual(said('702', 300), ['error']);
+  assert.deepEqual(said('702', 240), [], 'its indentation does not count');
+});
+
 test('a class renamed in the editor is renamed wherever it names itself - not in a text, not in a comment', () => {
   const src = selfNaming();
   assert.ok(src.includes('NEW zcl_self( )') && src.includes('zcl_self=>c_name'), src);

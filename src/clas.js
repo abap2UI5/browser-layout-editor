@@ -1395,7 +1395,21 @@ export function problems(design) {
     const node = written.nodeIds[line - 1] || undefined;
     issues.push({ level: 'error', text: `Line ${line} of the class has ${length} characters, ABAP takes ${MAX_LINE}${node ? ' - its control sits too deep in the view, or holds ABAP longer than a line' : ''}`, node });
   }
+  const length = chainLength(written);
+  if (length > MAX_STATEMENT) {
+    issues.push({ level: releaseOf(design) === '702' ? 'error' : 'warning', text: `The view is one ABAP statement of ${length} characters, a system up to ABAP 7.40 takes ${MAX_STATEMENT} - take controls out or shorten their texts to activate the class there` });
+  }
   return issues;
+}
+
+// What a system up to 7.40 takes in one statement ("greater than the allowed
+// maximum length of 28 kilobytes"), blanks between the words counted once -
+// abaplint's parser_error holds the same number. The chain is one statement,
+// of a class opened with its view in several too
+const MAX_STATEMENT = 28000;
+function chainLength({ source, nodeIds }) {
+  const chain = source.split('\n').slice(nodeIds.findIndex(Boolean), nodeIds.findLastIndex(Boolean) + 1).join('\n');
+  return chain.length > MAX_STATEMENT ? oneLine(chain).length : 0;
 }
 
 // The class under its new name - only when the name differs, and in the
