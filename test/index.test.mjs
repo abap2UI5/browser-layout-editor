@@ -148,6 +148,24 @@ test('the stylesheet and the modules mean the same screens by a phone', () => {
   for (const q of queries) assert.equal(q, PHONE);
 });
 
+test('the text on the red and orange signals is readable, light and dark', () => {
+  const css = readFileSync(join(ROOT, 'styles.css'), 'utf8');
+  const tokens = (selector) => Object.fromEntries([...css.slice(css.indexOf(`${selector} {`)).split('}')[0].matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
+  const light = tokens(':root');
+  const colour = (value, palette) => { const v = /var\((--[\w-]+)\)/.exec(value); return v ? palette[v[1]] : value.replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3'); };
+  const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((l, x, i) => l + x * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const selector of ['.toast.error', '.rail .dot']) {
+    const rule = css.slice(css.indexOf(`${selector} {`)).split('}')[0];
+    const [bg, fg] = ['background', 'color'].map((p) => new RegExp(`[{;]\\s*${p}:\\s*([^;]+);`).exec(rule)[1]);
+    for (const [name, palette] of [['light', light], ['dark', { ...light, ...tokens(':root[data-theme="dark"]') }]]) {
+      const [a, b] = [colour(bg, palette), colour(fg, palette)].map(luminance).sort((x, y) => y - x);
+      const ratio = (a + 0.05) / (b + 0.05);
+      assert.ok(ratio >= 4.5, `${selector} reads ${ratio.toFixed(2)}:1 in ${name}`);
+    }
+  }
+});
+
 test('the canvas started by index.html has the address the modules compute', () => {
   assert.ok(inline, 'index.html has the inline script <script id="earlyPreview">');
   assert.ok(html.indexOf('<iframe id="preview"') < html.indexOf('<script id="earlyPreview">'), 'the frame is there before the script runs');
