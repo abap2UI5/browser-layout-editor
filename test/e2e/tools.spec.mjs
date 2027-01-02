@@ -66,6 +66,27 @@ test('on a phone one pane at a time: Controls, Design, Code, Properties', async 
   for (const id of ['#drawer', '#canvasPane', '#inspector']) await expect(page.locator(id)).toBeVisible();
 });
 
+test('a phone held sideways, and a desk zoomed in, have a canvas to work on', async ({ designer: page }) => {
+  // 844x390: a phone; 960x470: a full HD desk at 200%; 320x256: 1280x1024 at 400%
+  for (const [width, height] of [[844, 390], [960, 470], [320, 256]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator('#phoneTabs')).toBeVisible();
+    expect((await page.locator('#deviceFrame').boundingBox()).height).toBeGreaterThan(100);
+  }
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await expect(page.locator('#phoneTabs')).toBeHidden();
+});
+
+test('a narrow code pane keeps its Copy button in sight: the split on a laptop, a phone', async ({ designer: page }) => {
+  for (const width of [1440, 1300, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    if (width < 800) await page.locator('#phoneTabs [data-pane="code"]').click();
+    const pane = await page.locator('#codePane').boundingBox();
+    const copy = await page.locator('#btnCopyCode').boundingBox();
+    expect(copy.x + copy.width).toBeLessThanOrEqual(pane.x + pane.width);
+  }
+});
+
 test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.locator('#btnAppSettings').click();

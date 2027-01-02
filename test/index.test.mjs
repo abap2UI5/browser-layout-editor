@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { PHONE } from '../src/ui/phone.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
@@ -139,6 +140,13 @@ const VISITS = [
   { search: '?ui5=local:171', appearance: 'dark' },
   { search: '?ui5=1.96&src=https%3A%2F%2Fraw.githubusercontent.com%2Fa%2Fb%2Fc.abap' },
 ];
+
+test('the stylesheet and the modules mean the same screens by a phone', () => {
+  const css = readFileSync(join(ROOT, 'styles.css'), 'utf8');
+  const queries = [...css.matchAll(/@media ([^{]*max-width: 820px[^{]*?)\s*\{/g)].map((m) => m[1]);
+  assert.ok(queries.length, 'styles.css has a phone layout');
+  for (const q of queries) assert.equal(q, PHONE);
+});
 
 test('the canvas started by index.html has the address the modules compute', () => {
   assert.ok(inline, 'index.html has the inline script <script id="earlyPreview">');

@@ -4,10 +4,12 @@
 // canvas), Code (the class) and Properties. The pills are the same `.seg`
 // as everywhere; the stylesheet hides the panes that are not chosen
 // (`.workspace[data-pane]`), so nothing of the design or of the view
-// setting changes - wider again, the editor is as it was.
+// setting changes - wider again, the editor is as it was. A phone held
+// sideways is wider than that and has no height for the desk's bars: it
+// gets the panes too (the same query as in styles.css).
 import { $ } from './dom.js';
 
-export const PHONE = '(max-width: 820px)';
+export const PHONE = '(max-width: 820px), (max-width: 1000px) and (max-height: 500px)';
 export const PANES = [
   { id: 'drawer', name: 'Controls' },
   { id: 'canvas', name: 'Design' },

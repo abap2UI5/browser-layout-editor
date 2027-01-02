@@ -174,8 +174,9 @@ pills for everything that is pressed, Inter (`fonts/`, self-hosted).
   `setStatus( )` in `src/ui/dom.js`): every toast lands there too, and the
   problems are a link to their list. Never a second place that says what
   happened.
-- Below 820px one pane at a time behind the pills *Controls | Design |
-  Code | Properties* (`src/ui/phone.js`, `.workspace[data-pane]`); the bar
+- Below 820px, and on a phone held sideways (`PHONE` in `src/ui/phone.js`,
+  the same query in `styles.css`), one pane at a time behind the pills
+  *Controls | Design | Code | Properties* (`.workspace[data-pane]`); the bar
   drops the word "abap2UI5" there, as the other tools do.
 - The first visit gets the playground's hint strip, `FIRST_STEPS` with four
   chips that act (`src/ui/first-steps.js`), under the canvas and never

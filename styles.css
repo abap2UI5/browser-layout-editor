@@ -229,7 +229,10 @@ button.cmd { display: flex; gap: 10px; align-items: center; min-width: 210px; ju
 .drop-shield { position: absolute; inset: 0; z-index: 1; }
 .drop-shield[hidden] { display: none; }
 .code-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--line); background: var(--panel); }
-.code-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+/* too narrow for the tabs, the file and Copy side by side (a phone, the
+   split on a laptop): the file and Copy go under the tabs - the pane cuts off what runs out of it */
+.code-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.code-head #codeInfo { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .codeblock { flex: 1; margin: 0; padding: 10px 0; overflow: auto; background: var(--code-bg); font: 12px/1.55 var(--mono); }
 .codeblock .ln { display: block; padding: 0 14px 0 52px; position: relative; white-space: pre; cursor: default; min-height: 1.55em; }
 .codeblock .ln::before { content: attr(data-n); position: absolute; left: 0; width: 40px; text-align: right; color: var(--cmt); }
@@ -640,9 +643,12 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
 
 /* ------------------------------------------------ the phone
    Below 820px one pane at a time behind the pills, as in the other tools;
+   the same on a phone held sideways (or a desk zoomed to 200%), where the
+   desk's bars took the whole height and left the canvas none (PHONE in
+   src/ui/phone.js is the same query);
    the bar keeps the mark without the word, and More holds the commands. */
 .phone-tabs { display: none; }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-width: 1000px) and (max-height: 500px) {
   .brand .word { display: none; }
   .bar-status { display: none; }
   .bar-actions { margin-left: auto; }
@@ -654,7 +660,9 @@ button.icon { width: 32px; height: 32px; padding: 0; border-radius: 10px; }
   .appbar #btnFullscreen { display: none; }
   .phone-tabs { display: flex; margin: 0 10px 10px; align-self: stretch; }
   .phone-tabs button { flex: 1; }
-  .workspace { display: block; padding: 0 10px 10px; flex: 1; min-height: 0; overflow: hidden; }
+  /* never lower than a pane can be used at: a screen lower still (400% zoom)
+     scrolls */
+  .workspace { display: block; padding: 0 10px 10px; flex: 1; min-height: 280px; overflow: hidden; }
   .workspace > .resizer { display: none; }
   .workspace > .drawer, .workspace > .inspector, .workspace > .stage { display: none; height: 100%; }
   .workspace[data-pane="drawer"] > .drawer,
@@ -706,7 +714,7 @@ body {
 #appSettings input, #appSettings select { display: block; margin-top: 5px; font-weight: 400; width: 100%; min-width: 0; padding: 10px; font-size: 16px; background: var(--panel-2); border-radius: 10px; }
 #appSettings input.invalid { border-color: var(--error); }
 #appSettings button.primary { margin-top: 20px; justify-content: center; background: var(--emphasized); color: var(--accent-fg); border-radius: 24px; font-weight: 700; }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-width: 1000px) and (max-height: 500px) {
   .appbar { --bar-h: 38px; flex-wrap: nowrap; gap: 4px; padding: 8px 10px; min-height: 56px; }
   .appbar .brand .mark { width: 23px; height: 23px; }
   .appbar .tool-switch::before { display: none; }
@@ -784,7 +792,7 @@ body {
 .sheet-content .tool-menu a, .sheet-content .menu button {
   min-height: 44px; font-size: 14px; white-space: normal;
 }
-@media (max-width: 820px) {
+@media (max-width: 820px), (max-width: 1000px) and (max-height: 500px) {
   .phone-more {
     display: inline-flex; align-items: center; justify-content: center;
     width: 39px; height: 38px; padding: 0; border: 1px solid var(--line);
