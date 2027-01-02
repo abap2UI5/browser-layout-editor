@@ -96,6 +96,19 @@ test('a form title goes into a form, and nowhere a control is asked for', () => 
   assert.ok(!accepts('f:DynamicPageTitle', 'navigationActions', 'VBox'));
 });
 
+// each seen to throw in the renderer of 1.71.80 or 1.144.0: the whole view
+// stays blank, without an error the canvas could show
+test('a control UI5 cannot render in an open aggregation is not taken there', () => {
+  for (const [parent, agg, child] of [
+    ['f:DynamicPageTitle', 'heading', 'FormattedText'], ['uxap:ObjectPageDynamicHeaderTitle', 'heading', 'FormattedText'],
+    ['Carousel', 'pages', 'ObjectMarker'], ['InputListItem', 'content', 'ObjectMarker'], ['InputListItem', 'content', 'Tokenizer'],
+  ]) {
+    assert.ok(!accepts(parent, agg, child), `${parent}.${agg} takes a ${child}`);
+    assert.ok(accepts(parent, agg, 'Text'));
+  }
+  assert.ok(accepts('f:DynamicPageTitle', 'content', 'FormattedText'));
+});
+
 // UI5 names a field by the label in front of it in a form only; a search
 // field names itself, a cell goes by its column
 test('every field of a starter has a name, and every list its own title', () => {

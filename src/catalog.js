@@ -14,7 +14,8 @@
 // What an aggregation takes: with `allow` only the types it lists - needed
 // wherever UI5 types the aggregation (a Button, a Column); without it every
 // control except those of the category Parts, and of these the ones it
-// names under `parts`.
+// names under `parts`. `refuse` names those an open one cannot hold all the
+// same: UI5 throws while it renders them there, and the view stays blank.
 
 export const NAMESPACES = {
   '': 'sap.m',
@@ -179,7 +180,7 @@ export const CONTROLS = {
     category: 'Layout',
     props: { height: size, width: size, loop: bool, showPageIndicator: bool, pageIndicatorPlacement: en(['Top', 'Bottom']), visible: bool },
     events: ['pageChanged'],
-    aggs: { pages: {} },
+    aggs: { pages: { refuse: ['ObjectMarker'] } },
     defaultAgg: 'pages',
     init: { aggs: { pages: [{ type: 'Text', props: { text: 'Page 1' } }, { type: 'Text', props: { text: 'Page 2' } }] } },
   },
@@ -269,7 +270,7 @@ export const CONTROLS = {
   'f:DynamicPageTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true, refuse: ['FormattedText'] }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -294,7 +295,7 @@ export const CONTROLS = {
   'uxap:ObjectPageDynamicHeaderTitle': {
     category: 'Parts',
     props: { areaShrinkRatio: { type: 'string', loose: true, hint: '1:1.6:1.6', sample: '1:1.6:1.6' }, backgroundDesign: en(['Solid', 'Transparent', 'Translucent']) },
-    aggs: { heading: { single: true }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
+    aggs: { heading: { single: true, refuse: ['FormattedText'] }, snappedHeading: { single: true }, expandedHeading: { single: true }, actions: {}, navigationActions: { allow: ['Button', 'ToggleButton', 'OverflowToolbarButton', 'OverflowToolbarToggleButton'] }, content: {}, snappedContent: {}, expandedContent: {}, breadcrumbs: { single: true, allow: ['Breadcrumbs'] } },
     dropAgg: 'actions',
     init: { aggs: { heading: [{ type: 'Title', props: { text: 'Title' } }] } },
   },
@@ -535,7 +536,7 @@ export const CONTROLS = {
     init: { props: { title: 'Item', number: '10', numberUnit: 'pcs' } },
   },
   DisplayListItem: { category: 'Parts', props: { label: str, value: str, type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], init: { props: { label: 'Label', value: 'Value' } } },
-  InputListItem: { category: 'Parts', props: { label: str, type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], aggs: { content: {} }, defaultAgg: 'content', init: { props: { label: 'Label' }, aggs: { content: [{ type: 'Input' }] } } },
+  InputListItem: { category: 'Parts', props: { label: str, type: en(LIST_TYPE), selected: bool, visible: bool }, events: ['press', 'detailPress'], aggs: { content: { refuse: ['ObjectMarker', 'Tokenizer'] } }, defaultAgg: 'content', init: { props: { label: 'Label' }, aggs: { content: [{ type: 'Input' }] } } },
   FeedListItem: { category: 'Parts', props: { text: str, sender: str, icon: icon, timestamp: str, info: str, showIcon: bool, senderActive: bool, iconActive: bool, type: en(LIST_TYPE), visible: bool }, events: ['press', 'senderPress', 'iconPress'], init: { props: { text: 'A feed entry', sender: 'Someone', timestamp: 'Today' } } },
   NotificationListItem: { category: 'Parts', props: { title: str, description: str, datetime: str, priority: en(['None', 'Low', 'Medium', 'High']), authorName: str, authorPicture: uri, unread: bool, showCloseButton: bool, truncate: bool, visible: bool }, events: ['press', 'close'], aggs: { buttons: { allow: ['Button'] } }, dropAgg: 'buttons', init: { props: { title: 'Notification', description: 'Something happened', datetime: 'Just now' } } },
   ActionListItem: { category: 'Parts', props: { text: str, type: en(LIST_TYPE), visible: bool }, events: ['press'], init: { props: { text: 'Action' } } },
@@ -668,6 +669,7 @@ export function accepts(parentType, agg, childType) {
   const a = c.aggs && c.aggs[agg];
   if (!a) return false;
   if (a.allow) return a.allow.includes(childType);
+  if (a.refuse?.includes(childType)) return false;
   // an open aggregation takes any control except the parts that only make
   // sense inside their own parent - `parts` names those at home in it
   return getControl(childType)?.category !== 'Parts' || !!a.parts?.includes(childType);
