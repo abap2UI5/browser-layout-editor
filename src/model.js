@@ -275,6 +275,17 @@ export function findNode(root, id) {
   return hit;
 }
 
+// findNode( ) for a pass that asks for many nodes of one tree: the tree is
+// walked once - good until the tree changes (`index` is left out)
+function nodeFinder(root) {
+  const hits = new Map();
+  walk(root, (node, parent, agg) => {
+    if (!hits.has(node.id)) hits.set(node.id, { node, parent, agg });
+    return true;
+  });
+  return (id) => hits.get(id) || null;
+}
+
 export function isAncestor(root, ancestorId, id) {
   const a = findNode(root, ancestorId);
   if (!a) return false;
@@ -576,9 +587,9 @@ export function parseSampleRows(text, fields, header) {
 
 // The table attribute an aggregation's rows come from, for the node whose
 // properties may then use `f` (field) values: the nearest bound aggregation
-// above it
-export function rowContext(design, id) {
-  let hit = findNode(design.root, id);
+// above it. `find`: nodeFinder( ) of the tree, where many nodes are asked for
+export function rowContext(design, id, find = (x) => findNode(design.root, x)) {
+  let hit = find(id);
   while (hit && hit.parent) {
     // the aggregation itself, or the one its templates are for (a grid
     // table's columns hold the templates of its rows)
@@ -592,11 +603,11 @@ export function rowContext(design, id) {
     }
     // rows of a table field of the row above (a list inside a list)
     if (binding && binding.m === 'f') {
-      const outer = rowContext(design, hit.parent.id);
+      const outer = rowContext(design, hit.parent.id, find);
       const field = outer && outer.fields.find((f) => f.name === binding.v);
       if (field && field.type === 'table') return field;
     }
-    hit = findNode(design.root, hit.parent.id);
+    hit = find(hit.parent.id);
   }
   return null;
 }
@@ -604,8 +615,8 @@ export function rowContext(design, id) {
 // The sample rows a node is repeated for - the rows of what rowContext( )
 // names: of the table attribute, of a table field in every row above it,
 // and for a tree of every level of its children
-export function contextRows(design, id) {
-  let hit = findNode(design.root, id);
+export function contextRows(design, id, find = (x) => findNode(design.root, x)) {
+  let hit = find(id);
   while (hit && hit.parent) {
     const pc = getControl(hit.parent.type);
     const def = pc && pc.aggs && pc.aggs[hit.agg];
@@ -617,15 +628,15 @@ export function contextRows(design, id) {
       if (attr && attr.type === 'table') rows = attr.rows || [];
     }
     if (binding && binding.m === 'f') {
-      const outer = rowContext(design, hit.parent.id);
+      const outer = rowContext(design, hit.parent.id, find);
       const field = outer && outer.fields.find((f) => f.name === binding.v);
-      if (field && field.type === 'table') rows = contextRows(design, hit.parent.id).flatMap((r) => (Array.isArray(r[binding.v]) ? r[binding.v] : []));
+      if (field && field.type === 'table') rows = contextRows(design, hit.parent.id, find).flatMap((r) => (Array.isArray(r[binding.v]) ? r[binding.v] : []));
     }
     if (rows) {
       const below = (list) => list.flatMap((r) => [r, ...below(Array.isArray(r[binding.arr]) ? r[binding.arr] : [])]);
       return binding.arr ? below(rows) : rows;
     }
-    hit = findNode(design.root, hit.parent.id);
+    hit = find(hit.parent.id);
   }
   return [];
 }
@@ -902,8 +913,25 @@ export function validate(design) {
     if (clash) issues.push({ level: 'error', text: `Attribute ${a.name} has the name of the row type of ${rowType(clash.attr, clash.path)} - rename one` });
   }
   const attrByName = new Map(design.attributes.map((a) => [a.name, a]));
+  const find = nodeFinder(design.root);
+  // what the view binds and the expressions it holds, collected once: the
+  // attributes ask for it one by one
+  const bound = new Set();
+  const expressions = [];
+  walk(design.root, (n) => {
+    for (const v of Object.values(n.props || {})) {
+      if (v && v.m === 'b') bound.add(v.v);
+      else if (v && v.m === 'x' && typeof v.v === 'string') expressions.push(v.v);
+    }
+    return true;
+  });
+  const isUsed = (name) => {
+    if (bound.has(name)) return true;
+    const re = pathPattern(name);
+    return expressions.some((x) => x.match(re));
+  };
   for (const a of design.attributes) {
-    if (!attributeUsage(design, a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
+    if (!isUsed(a.name)) issues.push({ level: 'warning', text: `Attribute ${a.name} is public, but nothing binds it - bind it or remove it`, fix: { kind: 'removeAttribute', name: a.name, label: 'Remove' } });
     const rowValues = (fields, rows, where) => (rows || []).flatMap((r) => fields.flatMap((f) => (f.type === 'table'
       ? rowValues(f.fields || [], r[f.name], `${where}-${f.name}`)
       : [[f.type, r[f.name], `${where}-${f.name}`]])));
@@ -951,7 +979,7 @@ export function validate(design) {
         }
       }
       if (v.m === 'f') {
-        const ctx = rowContext(design, n.id);
+        const ctx = rowContext(design, n.id, find);
         const field = ctx && ctx.fields.find((f) => f.name === v.v);
         const isAgg = bindableAggs(n).includes(p);
         if (!ctx) issues.push({ level: 'error', text: `${n.type}.${p} uses field ${v.v} outside a bound list`, node: n.id });
@@ -960,7 +988,7 @@ export function validate(design) {
         else if (!isAgg && field.type === 'table') issues.push({ level: 'error', text: `${n.type}.${p} is bound to the table field ${v.v} - a property takes a single value`, node: n.id });
         else {
           const pd = nodeDef && nodeDef.props && nodeDef.props[p];
-          const empty = pd && pd.type === 'enum' && !isAgg ? contextRows(design, n.id).filter((r) => isEmpty(r[v.v])).length : 0;
+          const empty = pd && pd.type === 'enum' && !isAgg ? contextRows(design, n.id, find).filter((r) => isEmpty(r[v.v])).length : 0;
           if (empty) {
             issues.push({ level: 'error', text: `${n.type}.${p}: ${empty} row${empty === 1 ? '' : 's'} of ${ctx.name} leave${empty === 1 ? 's' : ''} ${v.v} empty - UI5 fails the view on an empty ${p}${oneOf(pd)}`, node: n.id, prop: p });
           }
@@ -994,7 +1022,7 @@ export function validate(design) {
       }
     }
     const c = getControl(n.type);
-    if (c && c.input && !rowContext(design, n.id)) {
+    if (c && c.input && !rowContext(design, n.id, find)) {
       const v = n.props[c.input];
       const wired = (v && (v.m === 'b' || v.m === 'x')) || Object.values(n.events || {}).some(Boolean);
       if (!wired) issues.push({ level: 'info', text: `${n.type}: what the user enters goes nowhere - bind ${c.input} to an attribute (or name an event)`, node: n.id, prop: c.input, fix: { kind: 'bindNew', node: n.id, prop: c.input, label: 'Bind to a new attribute' } });
