@@ -174,6 +174,19 @@ test('an expression that names an attribute the class has not is said', () => {
   assert.deepEqual(validate(d).filter((i) => i.prop === 'text').map((i) => i.text), ['GONE', 'name'].map((x) => `Text.text names /${x}, which is not an attribute - it stays empty`));
 });
 
+test('an expression that names a field its rows have not is said', () => {
+  const d = createDesign();
+  d.attributes = [{ name: 't_rows', type: 'table', fields: [{ name: 'PRICE', type: 'int' }], rows: [] }];
+  const list = createNode('List');
+  insertNode(d, list, page(d).id);
+  bindListToTable(d, list.id, 'items', 't_rows');
+  const [item] = list.aggs.items;
+  item.props.info = { m: 'x', v: "{= ${PRICE} > 5 ? ${GONE} : '{' }" };
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'info').map((i) => i.text), ['StandardListItem.info names GONE, and t_rows has no such field - it stays empty']);
+  item.props.info.v = "{path:'PRICE'} {PRICE}";
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'info'), []);
+});
+
 test('an attribute may not take the name of a method of the class', () => {
   const d = createDesign();
   d.attributes = [{ name: 'on_event', type: 'string', value: '' }];
