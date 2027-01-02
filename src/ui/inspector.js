@@ -84,6 +84,7 @@ export function renderInspector({ keepHead } = {}) {
       h('div', { class: 'add-row' },
         h('select', {
           'aria-label': `Bind ${agg} to a table`,
+          'data-focus': `rows-${agg}`,
           onchange: async (e) => {
             const v = e.target.value;
             const replace = !v || !hasOwnTemplate(node, agg, d) || await askReplace(node, agg, v);
@@ -125,6 +126,9 @@ export function renderInspector({ keepHead } = {}) {
       const n = inp.value.trim();
       if (!/^[a-zA-Z][\w]*$/.test(n)) { inp.classList.add('invalid'); toast('A property name: a letter, then letters, digits or _'); return; }
       if (node.props[n] || (c && c.props && c.props[n])) { toast(`${n} is there already`); return; }
+      // the focus goes on into its value - lost to the page, the next
+      // Backspace would delete the control
+      inp.dataset.focus = `p-${n}`;
       commit((dd) => { findNode(dd.root, node.id).node.props[n] = { m: 's', v: '' }; });
     };
     const inp = h('input', {
@@ -135,7 +139,7 @@ export function renderInspector({ keepHead } = {}) {
     box.append(group(c ? 'Imported' : 'Properties', h('div', {},
       c ? h('p', { class: 'hint', text: 'Not in the palette - written to the class as it is.' }) : null,
       extras.map(([p, def]) => h('div', { class: 'extra' }, propRow(node, p, def, ctx),
-        h('button', { class: 'icon danger', title: `Remove ${p}`, 'aria-label': `Remove ${p}`, onclick: () => commit((dd) => { delete findNode(dd.root, node.id).node.props[p]; }) }, '✕'))),
+        h('button', { class: 'icon danger', title: `Remove ${p}`, 'aria-label': `Remove ${p}`, 'data-focus': 'filter', onclick: () => commit((dd) => { delete findNode(dd.root, node.id).node.props[p]; }) }, '✕'))),
       !q && !state.inspector.onlySet ? h('div', { class: 'add-row' }, inp, h('button', { onclick: addProp }, 'Add')) : null)));
   }
 
@@ -401,7 +405,7 @@ function propRow(node, p, def, ctx, dflt) {
         onchange: (e) => update((n) => { n.props[p].v = e.target.value; }),
       }, notOffered(value.v, attrs),
       options(attrs.map((a) => a.name), value.v, Object.fromEntries(attrs.map((a) => [a.name, `${a.name} : ${a.type}`])))),
-      h('button', { class: 'icon', title: 'New attribute for this property', 'aria-label': 'New attribute', onclick: () => newAttrFor(node, p, def) }, '+'));
+      h('button', { class: 'icon', title: 'New attribute for this property', 'aria-label': 'New attribute', 'data-focus': `${focusKey}-attr`, onclick: () => newAttrFor(node, p, def) }, '+'));
   } else if (m === 'f') {
     const fields = (ctx ? ctx.fields : []).filter((f) => f.type !== 'table');
     editor = h('select', {

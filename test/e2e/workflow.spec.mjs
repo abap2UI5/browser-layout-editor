@@ -120,6 +120,29 @@ test('an event is named after the text as it is now, by a name the class can hav
   await expect(press).toHaveAttribute('title', /starting with a letter/);
 });
 
+test('what is pressed in the properties never leaves the keys to the canvas', async ({ designer: page }) => {
+  const input = (await nodeIds(page, 'Input'))[0];
+  // a control the catalogue does not know takes any property
+  await page.evaluate((i) => window.designer.commit((d) => {
+    const walk = (n) => (n.id === i ? n : Object.values(n.aggs || {}).flat().map(walk).find(Boolean));
+    walk(d.root).type = 'Unheard';
+    return i;
+  }), input);
+  const name = page.getByLabel('Property name');
+  await name.fill('myText');
+  await name.press('Enter');
+  const value = prop(page, 'myText').locator('.val input');
+  await expect(value).toBeFocused();
+  await page.keyboard.press('Backspace');
+  await prop(page, 'myText').locator('.kind').selectOption('b');
+  await prop(page, 'myText').getByRole('button', { name: 'New attribute' }).click();
+  await expect(prop(page, 'myText').locator('.val select')).toBeFocused();
+  await page.getByRole('button', { name: 'Remove myText' }).click();
+  await expect(prop(page, 'myText')).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  expect(await nodeIds(page, 'Unheard')).toEqual([input]);
+});
+
 test('a group of the properties the user closed stays closed after an edit', async ({ designer: page }) => {
   await page.evaluate((id) => window.designer.select(id), (await nodeIds(page, 'Button'))[0]);
   const group = page.locator('#inspector details', { has: page.getByRole('heading', { name: 'Appearance' }) });
