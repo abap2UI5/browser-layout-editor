@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CONTROLS, CATEGORIES, accepts } from '../src/catalog.js';
+import { STARTERS } from '../src/starters.js';
+import { walk } from '../src/model.js';
 
 const ui5 = JSON.parse(readFileSync(new URL('./ui5-1.71.json', import.meta.url), 'utf8'));
 const TYPE_OF = { string: ['string'], boolean: ['boolean'], int: ['int'], float: ['float', 'int'], cssSize: ['sap.ui.core.CSSSize'], icon: ['sap.ui.core.URI', 'string'], uri: ['sap.ui.core.URI'] };
@@ -73,4 +75,20 @@ test('a form title goes into a form, and nowhere a control is asked for', () => 
   assert.deepEqual(homes, ['form:SimpleForm.content']);
   assert.ok(accepts('uxap:ObjectPageLayout', 'headerContent', 'ObjectAttribute'));
   assert.ok(!accepts('f:DynamicPageTitle', 'navigationActions', 'VBox'));
+});
+
+// UI5 names a field by the label in front of it in a form only; a search
+// field names itself, a cell goes by its column
+test('every field of a starter has a name, and every list its own title', () => {
+  for (const s of STARTERS) {
+    walk(s.make().root, (n, parent, agg) => {
+      if (CONTROLS[n.type]?.input && CONTROLS[n.type].category === 'Input' && n.type !== 'SearchField' && agg !== 'cells') {
+        assert.equal(parent.type, 'form:SimpleForm', `${s.id}: a ${n.type} outside a form has no name`);
+        assert.equal(parent.aggs.content[parent.aggs.content.indexOf(n) - 1]?.type, 'Label', `${s.id}: a ${n.type} without a label`);
+      }
+      const sample = CONTROLS[n.type]?.init?.props?.headerText;
+      if (sample) assert.notEqual(n.props.headerText?.v, sample, `${s.id}: a ${n.type} with the palette's sample title`);
+      return true;
+    });
+  }
 });

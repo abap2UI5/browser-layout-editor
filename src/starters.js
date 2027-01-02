@@ -19,12 +19,13 @@ function el(type, { props = {}, events = {}, aggs } = {}) {
 const bind = (v) => ({ m: 'b', v });
 const field = (v) => ({ m: 'f', v });
 
-// a sap.m.Table bound to a table attribute: [header, cell] per column
+// a sap.m.Table bound to a table attribute: [header, cell, column props] per
+// column - a number stands at the end of its cell, digit under digit
 function table(attr, columns, props, row) {
   const t = el('Table', {
     props: { ...props, items: bind(attr) },
     aggs: {
-      columns: columns.map(([header]) => el('Column', { aggs: { header: [el('Text', { props: { text: header } })] } })),
+      columns: columns.map(([header, , column]) => el('Column', { props: column, aggs: { header: [el('Text', { props: { text: header } })] } })),
       items: [el('ColumnListItem', { ...row, aggs: { cells: columns.map(([, cell]) => cell) } })],
     },
   });
@@ -148,30 +149,32 @@ export const STARTERS = [
         orders(),
         countAttr('orders_title', 'Orders', ORDERS),
       ];
-      const filter = (label, attr) => el('VBox', { aggs: { items: [el('Label', { props: { text: label } }), el('Input', { props: { value: bind(attr) } })] } });
+      // in a form, which names each field by its label - a label next to a
+      // field in a box is text to a screen reader
+      const filters = el('form:SimpleForm', {
+        props: { editable: 'true', layout: 'ColumnLayout', columnsM: '2', columnsL: '3', labelSpanM: '12', labelSpanL: '12' },
+        aggs: {
+          content: [
+            el('Label', { props: { text: 'Customer' } }), el('Input', { props: { value: bind('customer') } }),
+            el('Label', { props: { text: 'City' } }), el('Input', { props: { value: bind('city') } }),
+            el('Label', { props: { text: 'Search' } }), el('SearchField', { props: { value: bind('search') }, events: { search: 'SEARCH' } }),
+          ],
+        },
+      });
       d.root.aggs.content = [el('f:DynamicPage', {
         aggs: {
-          title: [el('f:DynamicPageTitle', { aggs: { heading: [el('Title', { props: { text: 'Orders' } })] } })],
-          header: [el('f:DynamicPageHeader', {
+          title: [el('f:DynamicPageTitle', {
             aggs: {
-              content: [el('l:Grid', {
-                props: { defaultSpan: 'XL3 L3 M6 S12' },
-                aggs: {
-                  content: [
-                    filter('Customer', 'customer'),
-                    filter('City', 'city'),
-                    el('VBox', { aggs: { items: [el('Label', { props: { text: 'Search' } }), el('SearchField', { props: { value: bind('search') }, events: { search: 'SEARCH' } })] } }),
-                    el('Button', { props: { text: 'Go', type: 'Emphasized' }, events: { press: 'GO' } }),
-                  ],
-                },
-              })],
+              heading: [el('Title', { props: { text: 'Orders' } })],
+              actions: [el('Button', { props: { text: 'Go', type: 'Emphasized' }, events: { press: 'GO' } })],
             },
           })],
+          header: [el('f:DynamicPageHeader', { aggs: { content: [filters] } })],
           content: [table('t_orders', [
             ['Order', el('ObjectIdentifier', { props: { title: field('ID') } })],
             ['Customer', el('Text', { props: { text: field('CUSTOMER') } })],
             ['City', el('Text', { props: { text: field('CITY') } })],
-            ['Amount', el('ObjectNumber', { props: { number: field('AMOUNT'), unit: 'EUR' } })],
+            ['Amount', el('ObjectNumber', { props: { number: field('AMOUNT'), unit: 'EUR' } }), { hAlign: 'End' }],
           ], { growing: 'true' })],
         },
       })];
@@ -232,8 +235,8 @@ export const STARTERS = [
             section('Items', [table('t_items', [
               ['Position', el('Text', { props: { text: field('POS') } })],
               ['Product', el('Text', { props: { text: field('PRODUCT') } })],
-              ['Quantity', el('Text', { props: { text: field('QUANTITY') } })],
-              ['Price', el('ObjectNumber', { props: { number: field('PRICE'), unit: 'EUR' } })],
+              ['Quantity', el('Text', { props: { text: field('QUANTITY') } }), { hAlign: 'End' }],
+              ['Price', el('ObjectNumber', { props: { number: field('PRICE'), unit: 'EUR' } }), { hAlign: 'End' }],
             ])]),
           ],
         },
@@ -254,7 +257,7 @@ export const STARTERS = [
       p.props.title = { m: 's', v: 'Orders to process' };
       p.aggs.content = [table('t_orders', [
         ['Order', el('ObjectIdentifier', { props: { title: field('ID'), text: field('CUSTOMER') } })],
-        ['Amount', el('ObjectNumber', { props: { number: field('AMOUNT'), unit: 'EUR' } })],
+        ['Amount', el('ObjectNumber', { props: { number: field('AMOUNT'), unit: 'EUR' } }), { hAlign: 'End' }],
         ['Status', el('ObjectStatus', { props: { text: field('STATUS'), state: field('STATE') } })],
       ], {}, { props: { type: 'Navigation' }, events: { press: 'ROW_PRESS' } })];
       p.aggs.content[0].aggs.headerToolbar = [el('OverflowToolbar', {
@@ -320,7 +323,7 @@ export const STARTERS = [
       const [first, second] = tabs.aggs.items;
       first.props = { text: { m: 's', v: 'Tasks' }, key: { m: 's', v: 'tasks' }, icon: { m: 's', v: 'sap-icon://task' } };
       second.props = { text: { m: 's', v: 'Notes' }, key: { m: 's', v: 'notes' }, icon: { m: 's', v: 'sap-icon://notes' } };
-      const list = createNode('List');
+      const list = createNode('List', { props: { headerText: 'Tasks' } });
       insertNode(d, list, first.id);
       bindListToTable(d, list.id, 'items', 't_tasks');
       insertNode(d, createNode('MessageStrip', { props: { text: 'Nothing here yet.', type: 'Information', showIcon: 'true' } }), second.id);
