@@ -164,6 +164,22 @@ test('the row context of a template is the table its list repeats', () => {
   assert.ok(errors(d).some((t) => t.includes('outside a bound list')));
 });
 
+test('binding any list of the catalogue to a table gives it one template of the row\'s fields', async () => {
+  const { CONTROLS } = await import('../src/catalog.js');
+  const { bindableAggs, hasOwnTemplate } = await import('../src/model.js');
+  for (const type of Object.keys(CONTROLS).filter((t) => bindableAggs({ type: t }).length)) {
+    const d = createDesign();
+    d.attributes = [table('t', ['KEY', 'TEXT'], [{ KEY: 'A', TEXT: 'a' }])];
+    const list = createNode(type);
+    const [agg] = bindableAggs(list);
+    insertNode(d, list, page(d).id);
+    bindListToTable(d, list.id, agg, 't');
+    assert.deepEqual(validate(d).filter((i) => i.level !== 'info'), [], type);
+    assert.match(toXml(d), /\{KEY\}/, type);
+    assert.equal(hasOwnTemplate(list, agg, d), false, `${type}: bound anew without asking`);
+  }
+});
+
 test('attributes: usage, rename and the preview model', () => {
   const d = createDesign();
   d.attributes = [{ name: 'name', type: 'string', value: 'x' }, { name: 'n', type: 'int', value: '' }, { name: 'ok', type: 'bool', value: 'X' }];

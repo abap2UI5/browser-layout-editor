@@ -700,20 +700,6 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
     if (fields[1]) item.props.description = f(1);
     if (fields[2]) item.props.info = f(2);
     node.aggs.items = [item];
-  } else if (node.type === 'Select' || node.type === 'ComboBox') {
-    const item = createNode('core:Item');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
-  } else if (node.type === 'SegmentedButton') {
-    const item = createNode('SegmentedButtonItem');
-    if (fields.length) {
-      item.props.key = f(0);
-      item.props.text = fields[1] ? f(1) : f(0);
-    }
-    node.aggs.items = [item];
   } else if (node.type === 'table:Table') {
     node.aggs.columns = cols.map((fld) => {
       const col = createNode('table:Column', { props: { label: label(fld.name) }, aggs: {} });
@@ -728,6 +714,15 @@ export function bindListToTable(design, nodeId, agg, attrName, replace = true, v
       col.aggs.template = [cell];
       return col;
     });
+  } else {
+    // a choice of entries, each with a key and a text: the items of a
+    // Select, the tokens of a MultiInput
+    const item = createNode(getControl(node.type).aggs[agg].allow[0]);
+    if (fields.length) {
+      item.props.key = f(0);
+      item.props.text = fields[1] ? f(1) : f(0);
+    }
+    node.aggs[agg] = [item];
   }
 }
 
