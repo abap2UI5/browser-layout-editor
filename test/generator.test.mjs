@@ -179,6 +179,27 @@ test('a long text is split so no line passes 255 characters', () => {
   }
 });
 
+// 7.02 compiles no statement of some hundred && operands, and a text takes
+// two for every line break there
+test('a text of many lines is set in several statements, and read back as the text it was', async () => {
+  const { fromClass, generateClassSource } = await import('../src/clas.js');
+  const { previewModel } = await import('../src/model.js');
+  const lines = Array.from({ length: 150 }, (_, i) => `line ${i + 1}`).join('\n');
+  for (const [release, text] of [['', 'several words '.repeat(1500)], ['702', lines], ['702', `${lines}\n`.repeat(3)]]) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 'note', type: 'string', value: text }];
+    if (release) d.attributes.push({ name: 't_notes', type: 'table', fields: [{ name: 'BODY', type: 'string' }, { name: 'N', type: 'int' }], rows: [{ BODY: text, N: '1' }, { BODY: 'short', N: '2' }] });
+    const src = generateClass(d);
+    const init = src.slice(src.indexOf('METHOD model_init.')).replace(/`(?:[^`]|``)*`/g, '``');
+    for (const st of init.split('.\n')) assert.ok(st.split('&&').length <= 80, `${st.split('&&').length} operands`);
+    assert.match(src, /^ {4}note = note$/m);
+    const back = fromClass(src, createDesign());
+    assert.deepEqual(previewModel(back), previewModel(d));
+    assert.equal(generateClassSource(back), src);
+  }
+});
+
 test('a wide row of a table with a nested table is split field by field, as any other wide row', () => {
   const long = 'x'.repeat(100);
   for (const release of ['', '702']) {
@@ -193,6 +214,18 @@ test('a wide row of a table with a nested table is split field by field, as any 
     assert.deepEqual(src.split('\n').filter((l) => l.length > 255), [], release || '740');
     if (!release) assert.match(src, /\( aaaa = `x+`\n\s+bbbb = `x+`\n\s+cccc = `x+` \)\n/, 'one field per line');
   }
+});
+
+test('a row that sets nothing is ( ), next to a table field and inside one', () => {
+  const d = createDesign();
+  d.attributes = [{
+    name: 'items', type: 'table',
+    fields: [{ name: 'A', type: 'string' }, { name: 'KIDS', type: 'table', fields: [{ name: 'K', type: 'string' }, { name: 'SUB', type: 'table', fields: [{ name: 'S', type: 'int' }] }] }],
+    rows: [{ KIDS: [{ SUB: [{ S: '1' }, { S: '' }] }, {}] }, {}],
+  }];
+  const src = generateClass(d);
+  assert.ok(!src.includes('(  )'), src);
+  assert.match(src, /\n {12}\( \) \) \)\n {8}\( \) \)\.\n/);
 });
 
 test('the zip is a zip', () => {
@@ -289,6 +322,25 @@ test('a control character is written by neither the class nor the canvas - abap2
     insertNode(d, t, d.root.aggs.content[0].id);
     assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(generateClass(d)));
     assert.deepEqual(previewModel(d), { S: 'ab' });
+  }
+});
+
+test('half a surrogate pair and U+FFFE are written by neither the class nor the model - a file cannot hold the one, XML not the other', async () => {
+  const { previewModel } = await import('../src/model.js');
+  for (const release of ['', '702']) {
+    const d = createDesign();
+    if (release) d.release = release;
+    d.attributes = [{ name: 's', type: 'string', value: 'a\uD83Db\u{1F600}\uFFFE' }];
+    const t = createNode('Text');
+    t.props.text = { m: 's', v: 'c\uDE00\nd\u{1F600}' };
+    insertNode(d, t, d.root.aggs.content[0].id);
+    const src = generateClass(d);
+    // what the file holds is what was generated
+    assert.equal(new TextDecoder().decode(new TextEncoder().encode(src)), src);
+    assert.ok(!src.includes('\uFFFE'));
+    assert.ok(src.includes('ab\u{1F600}'));
+    assert.deepEqual(previewModel(d), { S: 'ab\u{1F600}' });
+    assert.equal(builderXml(viewChain(d).join('\n')), flat(toXml(d)));
   }
 });
 

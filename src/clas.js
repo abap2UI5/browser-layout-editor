@@ -915,7 +915,12 @@ export function readSeeds(source, attributes) {
     if (/^\s*(ENDLOOP|ENDDO|ENDWHILE)\b/i.test(text)) { loops -= 1; continue; }
     const field = /^\s*(\w+)-(\w+)\s*=(?!=)/.exec(text);
     if (field && !byName.has(field[1].toLowerCase())) {
-      workArea(field[1].toLowerCase())[field[2].toUpperCase()] = source.slice(st.start + field[0].length, st.end - 1);
+      const area = workArea(field[1].toLowerCase());
+      const key = field[2].toUpperCase();
+      // row-f = row-f && ...: a long text, set in several statements
+      const more = /^\s*(\w+-\w+)\s*=\s*\1\s*&&/i.exec(text);
+      if (more && typeof area[key] === 'string') area[key] += ` && ${source.slice(st.start + more[0].length, st.end - 1)}`;
+      else area[key] = source.slice(st.start + field[0].length, st.end - 1);
       continue;
     }
     // APPEND VALUE #( a = 1 ) TO t_rows, INSERT ... INTO TABLE t_rows
@@ -958,6 +963,13 @@ export function readSeeds(source, attributes) {
     const m = /^\s*(?:me->|DATA\(\s*)?(\w+)(?:\s*\))?\s*=(?!=)/i.exec(text);
     if (!m) continue;
     const attr = byName.get(m[1].toLowerCase());
+    // name = name && ...: a long text, set in several statements
+    const more = /^\s*(?:me->)?(\w+)\s*=\s*(?:me->)?\1\s*&&/i.exec(text);
+    if (more && attr && attr.type === 'string' && attr.seeded === 'text') {
+      const rest = seedValue('string', source.slice(st.start + more[0].length, st.end - 1));
+      if (rest === undefined) notes.push(`${attr.name}: a part of its value is not a literal, the sample value is without it`);
+      else attr.value += rest;
+    }
     const valueAt = st.start + m[0].length;
     const valueEnd = st.end - 1;
     // a work area filled in one go: ls_row = VALUE #( a = 1 b = `x` )
@@ -966,7 +978,7 @@ export function readSeeds(source, attributes) {
     if (attr.type !== 'table') {
       const v = seedValue(attr.type, source.slice(valueAt, valueEnd));
       if (v === undefined) notes.push(`${attr.name}: its value is not a literal, the sample value stays empty`);
-      else attr.value = v;
+      else { attr.value = v; attr.seeded = 'text'; continue; }
     } else {
       const rows = valueRows(mask, source, valueAt, valueEnd, attr.fields, attr.name, notes);
       if (rows) attr.rows = rows;

@@ -39,12 +39,13 @@ export function releaseOf(design) {
 // literal pieces around the constants of cl_abap_char_utilities on 7.02
 const CHAR_CONST = { '\r\n': 'cl_abap_char_utilities=>cr_lf', '\n': 'cl_abap_char_utilities=>newline', '\r': 'cl_abap_char_utilities=>cr_lf(1)', '\t': 'cl_abap_char_utilities=>horizontal_tab' };
 
-// the control characters XML 1.0 forbids: abap2UI5 drops them on the way
-// to the browser, and in a source they are invisible - never written
-const CONTROLS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
+// The characters XML 1.0 forbids (XML_FORBIDDEN) are never written:
+// abap2UI5 drops the control characters on the way to the browser, in a
+// source they are invisible, and half a surrogate pair is saved as U+FFFD -
+// a character the view does not have
 
 export function abapString(s, release) {
-  const str = String(s ?? '').replace(CONTROLS_RE, '');
+  const str = String(s ?? '').replace(XML_FORBIDDEN, '');
   if (/[\n\r\t]/.test(str)) {
     if (release === '702') return abapStringPieces(str, Infinity, release).join(' && ');
     return `|${str.replace(/[\\|{}]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}|`;
@@ -54,7 +55,7 @@ export function abapString(s, release) {
 
 // a long literal split into pieces joined with &&, so no line passes 255
 function abapStringPieces(s, width, release) {
-  const str = String(s ?? '').replace(CONTROLS_RE, '');
+  const str = String(s ?? '').replace(XML_FORBIDDEN, '');
   if (/[\n\r\t]/.test(str)) {
     if (release !== '702') return templatePieces(str, width);
     return str.split(/(\r\n|[\n\r\t])/).filter(Boolean).flatMap((part) => (CHAR_CONST[part] ? [CHAR_CONST[part]] : abapStringPieces(part, width)));
@@ -106,6 +107,18 @@ function wrapPieces(lines) {
   };
   lines.forEach(wrap);
   return out;
+}
+
+// A statement of some hundred operands joined with && does not compile on
+// 7.02 - 82 are known to, 311 are known not to (`operands` in abap2UI5's
+// own abapGit gate), and a text takes two for every line break there. A
+// longer one is set in several statements: name = a && b. name = name && c.
+const MAX_OPERANDS = 80;
+
+function operandGroups(target, pieces) {
+  const groups = [pieces.slice(0, MAX_OPERANDS)];
+  for (let i = MAX_OPERANDS; i < pieces.length; i += MAX_OPERANDS - 1) groups.push([target, ...pieces.slice(i, i + MAX_OPERANDS - 1)]);
+  return groups;
 }
 
 export function abapType(type) {
@@ -371,6 +384,9 @@ function seedRows(fields, rowsIn) {
   ]);
 }
 
+// a row on one line; one that sets nothing is an initial line ( )
+const rowText = (cells) => (cells.length ? `( ${cells.map(([n, v]) => `${n} = ${v}`).join(' ')} )` : '( )');
+
 // one row with a nested table in it, one field per line: ( a = 1
 // nodes = VALUE #( ( ... ) ( ... ) ) ) over several lines
 function nestedRowLines(cells, indent, tail) {
@@ -386,13 +402,9 @@ function nestedRowLines(cells, indent, tail) {
       const inner = indent + '    ';
       v.rows.forEach((row, i) => {
         const rowTail = i === v.rows.length - 1 ? ` )${last ? ` )${tail}` : ''}` : '';
-        if (row.every(([, x]) => typeof x === 'string') && inner.length + 2 + row.map(([a, b]) => `${a} = ${b}`).join(' ').length + 2 + rowTail.length <= MAX_LINE) {
-          lines.push(`${inner}( ${row.map(([a, b]) => `${a} = ${b}`).join(' ')} )${rowTail}`);
-        } else if (row.length) {
-          lines.push(...nestedRowLines(row, inner, rowTail));
-        } else {
-          lines.push(`${inner}( )${rowTail}`);
-        }
+        const one = row.every(([, x]) => typeof x === 'string') ? `${inner}${rowText(row)}${rowTail}` : null;
+        if (one !== null && one.length <= MAX_LINE) lines.push(one);
+        else lines.push(...nestedRowLines(row, inner, rowTail));
       });
     }
   });
@@ -411,9 +423,9 @@ function seedTable(attr) {
     rows.forEach((r, i) => {
       const tail = i === rows.length - 1 ? '.' : '';
       const rowTail = tail ? ' ).' : '';
-      const one = `        ( ${r.map(([n, v]) => `${n} = ${v}`).join(' ')} )${rowTail}`;
+      const one = `        ${rowText(r)}${rowTail}`;
       // an all-scalar row on one line only while it fits, else one field per line
-      if (r.every(([, v]) => typeof v === 'string') && (!r.length || one.length <= MAX_LINE)) lines.push(one);
+      if (r.every(([, v]) => typeof v === 'string') && one.length <= MAX_LINE) lines.push(one);
       else lines.push(...nestedRowLines(r, '        ', rowTail));
     });
     return lines;
@@ -488,9 +500,11 @@ function seedTable702(attr, names) {
         if (val === null) continue;
         const head = `    ${`${v}-${f.name.toLowerCase()}`.padEnd(w)} = `;
         // a long text in pieces, so no line passes 255
-        const [first, ...rest] = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
-        lines.push(`${head}${first}${rest.length ? '' : '.'}`);
-        rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        const pieces = f.type === 'string' ? abapStringPieces(r[f.name], 120, '702') : [val];
+        for (const [first, ...rest] of operandGroups(`${v}-${f.name.toLowerCase()}`, pieces)) {
+          lines.push(`${head}${first}${rest.length ? '' : '.'}`);
+          rest.forEach((piece, i) => lines.push(`${' '.repeat(head.length - 3)}&& ${piece}${i === rest.length - 1 ? '.' : ''}`));
+        }
       }
       for (const f of nested) {
         if ((r[f.name] || []).length) emitRows(r[f.name], f.fields || [], [...path, f.name], `${v}-${f.name.toLowerCase()}`, f.name.toLowerCase());
@@ -536,7 +550,9 @@ function buildClass(design) {
   const seed = [];
   for (const a of scalars) {
     const v = abapValue(a.type, a.value, release);
-    if (v !== null) seed.push(`    ${a.name} = ${v}.`);
+    if (v === null) continue;
+    if (!v.startsWith(PIECES)) { seed.push(`    ${a.name} = ${v}.`); continue; }
+    for (const group of operandGroups(a.name, v.slice(1).split(PIECE))) seed.push(`    ${a.name} = ${PIECES}${group.join(PIECE)}.`);
   }
   const seedDecls = [];
   if (old) {
