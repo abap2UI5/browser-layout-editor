@@ -13,7 +13,7 @@ import { generateClass, fileName } from './abap.js';
 import { generateClassSource, problems } from './clas.js';
 import { toXml } from './xml.js';
 import { state, on, loadPrefs, savePrefs, canvasUi5, loadDesign, freshDesign, designFromLink, replaceDesign, commit, undo, redo, select, showPanel, labelOfSelection, onOtherTab, tryMode, TRY_HINT } from './ui/store.js';
-import { $, toast, toastError, download } from './ui/dom.js';
+import { $, toast, toastError, download, press } from './ui/dom.js';
 import { renderInsert, renderInsertTarget, onInsertKey } from './ui/insert.js';
 import { renderLayers, onLayersKey, clearDropMarks, renderCrumbs } from './ui/layers.js';
 import { renderInspector } from './ui/inspector.js';
@@ -253,7 +253,7 @@ function wire() {
   for (const b of document.querySelectorAll('[data-mode]')) {
     b.onclick = () => {
       state.mode = b.dataset.mode;
-      for (const x of document.querySelectorAll('[data-mode]')) x.classList.toggle('active', x === b);
+      press('[data-mode]', (x) => x === b);
       postPreview({ type: 'mode', mode: state.mode });
       renderEventLog();
       reflectMode();
@@ -271,7 +271,7 @@ function wire() {
   const setDevice = (w) => {
     state.prefs.device = w;
     layoutCanvas();
-    for (const b of document.querySelectorAll('[data-device]')) b.classList.toggle('active', b.dataset.device === w);
+    press('[data-device]', (b) => b.dataset.device === w);
   };
   setDevice(state.prefs.device);
   wireCanvasLayout();

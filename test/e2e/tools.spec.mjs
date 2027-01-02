@@ -107,6 +107,51 @@ test('on a phone the palette and the Problems bring the pane they name, with wha
   await expect(page.locator('.prop[data-prop="title"] .val').locator('input, select')).toBeFocused();
 });
 
+test('what goes wrong in a dialog is said over it, not under it', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.locator('.phone-more').click();
+  await page.locator('[data-action="file"]').click();
+  await page.locator('.phone-sheet #btnImport').click();
+  await page.locator('#dlg').getByRole('button', { name: 'Import', exact: true }).click();
+  const toast = page.locator('#toast');
+  await expect(toast).toHaveText('Nothing to import');
+  await expect(toast).toHaveClass(/show/);
+  // the topmost thing where it stands
+  await expect.poll(() => toast.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el; })).toBe(true);
+  // and it outlives the dialog
+  await page.keyboard.press('Escape');
+  await expect.poll(() => toast.evaluate((el) => el.parentNode === document.body)).toBe(true);
+});
+
+test('the switches say which button holds, also in the system\'s high contrast', async ({ designer: page }) => {
+  const held = () => page.evaluate(() => [...document.querySelectorAll('.stage .seg [aria-pressed="true"]')].map((b) => b.textContent));
+  expect(await held()).toEqual(['Split', 'Edit', 'Desktop', 'ABAP class']);
+  await page.locator('[data-mode="interact"]').click();
+  await page.locator('[data-code="xml"]').click();
+  await page.locator('[data-device="390px"]').click();
+  await page.locator('[data-view="code"]').click();
+  expect(await held()).toEqual(['Code', 'Try', 'Phone', 'XML view']);
+  await page.emulateMedia({ forcedColors: 'active' });
+  const colour = (sel) => page.locator(sel).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await colour('[data-mode="interact"]')).not.toBe(await colour('[data-mode="design"]'));
+  expect(await colour('.rail-btn.active')).not.toBe(await colour('.rail-btn[data-panel="data"]'));
+});
+
+test('a finger finds the small controls: 24px at least', async ({ browser, ui5 }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await page.goto(`/index.html?ui5=${encodeURIComponent(ui5)}`);
+  await waitRendered(page);
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="layers"]').click();
+  const sizes = (sel) => page.locator(sel).evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).filter((r) => r.width).map((r) => Math.min(r.width, r.height)));
+  for (const [pane, sel] of [['drawer', '.lrow .caret'], ['canvas', '#crumbs button'], ['code', '.code-head .seg button'], ['inspector', '.kind']]) {
+    await page.locator(`#phoneTabs [data-pane="${pane}"]`).click();
+    expect(Math.min(...await sizes(sel)), sel).toBeGreaterThanOrEqual(24);
+  }
+  await context.close();
+});
+
 test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.locator('#btnAppSettings').click();

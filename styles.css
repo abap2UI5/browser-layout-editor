@@ -411,6 +411,8 @@ table.rows .nested-rows { margin: 2px 0 2px 12px; border-left: 2px solid var(--l
 table.keys { border-collapse: collapse; width: 100%; }
 table.keys td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.keys td:first-child { white-space: nowrap; width: 1%; }
+/* on a phone the keys wrap, or their column leaves the text none */
+@media (max-width: 540px) { table.keys td:first-child { white-space: normal; width: 42%; } }
 .lrow .evt { color: var(--warn); font-size: 10px; }
 .code-head #btnCopyCode { margin-left: auto; padding: 2px 10px; font-size: 12px; border-color: transparent; background: transparent; color: var(--accent); }
 .code-head #btnCopyCode:hover { background: var(--accent-soft); }
@@ -798,4 +800,28 @@ body {
     width: 39px; height: 38px; padding: 0; border: 1px solid var(--line);
     background: var(--sheet-bg); color: var(--sheet-fg); border-radius: 24px; cursor: pointer;
   }
+}
+
+/* a finger: what is pressed is at least 24px each way */
+@media (pointer: coarse) {
+  .lrow { padding-top: 7px; padding-bottom: 7px; }
+  .lrow .caret { width: 24px; height: 24px; }
+  .kind { padding: 7px 0; }
+  .crumbs button, .seg.small button { padding-top: 6px; padding-bottom: 6px; }
+}
+
+/* less motion, asked for in the system */
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: none; }
+  .prop.flash { animation-timing-function: step-end; }
+}
+
+/* High contrast (Windows): the system's colours take the place of every
+   background, and what is chosen was told by its background alone */
+@media (forced-colors: active) {
+  .seg button.active, .rail-btn.active, .lrow.sel, .cmdk-item.active, .codeblock .ln.hi {
+    forced-color-adjust: none; background: Highlight; color: HighlightText;
+  }
+  .seg button.active :is(*), .rail-btn.active :is(*), .lrow.sel :is(*), .cmdk-item.active :is(*), .codeblock .ln.hi :is(*), .codeblock .ln.hi::before { color: HighlightText; }
+  .rail-btn:not(.active) { border-bottom-color: Canvas; }
 }
