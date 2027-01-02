@@ -192,14 +192,15 @@ export function parseXml(src) {
 // writes - {/NAME} on an attribute of the design, {FIELD} inside a bound
 // list - becomes that binding; any other binding stays a raw expression.
 // Event handlers, ids and core:require are dropped - they name controller
-// methods abap2UI5 does not have. Any other prefixed attribute (custom
+// methods abap2UI5 does not have - except the handler this module writes,
+// `.onEvent('NAME')`: that is the event NAME, in an XML the editor exported
+// and in a view read out of a class. Any other prefixed attribute (custom
 // data: app:foo) is kept as a property of that name, its namespace
 // declared with the View. What was dropped or could not be resolved is
 // listed in the report (`importReport( )`), so the designer can say so and
-// offer to create the attributes. With `options.events` a handler in the
-// preview flavour this module writes, `.onEvent('NAME')`, is the event
-// NAME instead - what a view read out of a class carries;
-// `options.onNode(el, node)` sees every element with the node it became,
+// offer to create the attributes. `options.events` says the view was read
+// out of a class: its events are all written that way, and nothing else is
+// taken for a handler; `options.onNode(el, node)` sees every element with the node it became,
 // `options.skipAttrs` names attributes the caller reads there itself.
 export function fromXml(src, base, options = {}) {
   const doc = parseXml(src);
@@ -313,16 +314,18 @@ export function fromXml(src, base, options = {}) {
         k = `${canon}:${aLocal}`;
       }
       if (k === 'id') { report.ids += 1; continue; }
-      const named = options.events && /^\.onEvent\('([A-Z0-9_]+)'\)$/.exec(v);
+      const named = /^\.onEvent\('([A-Z0-9_]+)'\)$/.exec(v);
       if (named) { node.events[k] = named[1]; continue; }
       // A controller's handler has no place in an abap2UI5 view: the value
       // of an event - and, where the catalogue does not know the attribute,
       // a value shaped like one (.onPress, .util.fmt(1)). A property's text
       // that starts with a dot (".NET export") is text; and a view read
-      // from a class has its events written as .onEvent( ), nothing else
+      // from a class has its events written as .onEvent( ), nothing else.
+      // A handler is also named without the dot (updateFinished="onDone",
+      // "Util.handleDone($event)"); custom data (app:key) is never one
       const isEvent = c && c.events && c.events.includes(k);
       const isProp = c && c.props && c.props[k];
-      if (isEvent || (!isProp && !options.events && /^\s*\.[A-Za-z_$][\w$.]*\s*(\(.*\))?\s*$/s.test(v))) { report.handlers.push(`${local}.${k}`); continue; }
+      if (isEvent || (!isProp && !options.events && !k.includes(':') && HANDLER.test(v))) { report.handlers.push(`${local}.${k}`); continue; }
       node.props[k] = isBinding(v) ? bindingValue(v, k, bindable.includes(k), rowTable) : { m: 's', v: unescapeBindingLiteral(v) };
     }
     if (el.text && c && c.props && c.props.text && !node.props.text) node.props.text = { m: 's', v: el.text };
@@ -365,6 +368,10 @@ export function fromXml(src, base, options = {}) {
     return node;
   }
 }
+
+// a value that names a controller's method: with a leading dot, or called
+// the way UI5 code calls them
+const HANDLER = /^\s*(\.[A-Za-z_$][\w$.]*|([A-Za-z_$][\w$]*\.)*(on|handle)[A-Z][\w$]*)\s*(\(.*\))?\s*$/s;
 
 let lastReport = null;
 

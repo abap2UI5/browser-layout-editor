@@ -66,6 +66,21 @@ test('handlers, ids and core:require are dropped and counted, unknown controls l
   assert.ok(toXml(d).includes('class="sapUiSmallMargin"'));
 });
 
+test('a handler without a dot is one too where the catalogue does not know the event, custom data never is', () => {
+  const d = fromXml('<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc" xmlns:app="http://schemas.sap.com/sapui5/extension/sap.ui.core.CustomData/1"><Table updateFinished="onUpdateFinished" app:action="onSave" app:ext=".pdf"/><Shell press="Util.handlePress($event)" title="once"/></mvc:View>', base());
+  const [table, shell] = d.root.aggs.content;
+  assert.deepEqual(Object.keys(table.props), ['app:action', 'app:ext']);
+  assert.deepEqual(Object.keys(shell.props), ['title']);
+  assert.deepEqual(importReport().handlers, ['Table.updateFinished', 'Shell.press']);
+});
+
+test('the XML the editor exports brings its events back', () => {
+  const d = fromXml(VIEW(`<Page><Button text="Go" press=".onEvent('GO')"/></Page>`), base());
+  assert.deepEqual(first(d).aggs.content[0].events, { press: 'GO' });
+  assert.deepEqual(importReport().handlers, []);
+  assert.equal(toXml(fromXml(toXml(d), base())), toXml(d));
+});
+
 test('CDATA is text, a prefixed attribute is kept with its namespace, what has no place is reported', async () => {
   const { generateClass, viewChain } = await import('../src/abap.js');
   const { builderXml } = await import('./builder.mjs');
