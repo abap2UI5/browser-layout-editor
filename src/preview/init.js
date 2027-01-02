@@ -33,6 +33,7 @@ sap.ui.define([
   var selectedLabel = '';
   var tools = null;
   var lastXml = null;
+  var lastModel = null; // as text: the view's own copy is the user's in Try
   // the control the last click picked, until the designer has answered: it
   // is under the pointer, and nothing scrolls to it
   var justClicked = null;
@@ -191,6 +192,19 @@ sap.ui.define([
     if (!keeping) post({ type: 'scroll' });
   }, true);
   window.addEventListener('resize', function () { if (tools) placeTools(); });
+  // UI5 renders a control again on its own - a value of the model changed,
+  // a form that lays itself out - and writes its element without the
+  // frame: it is drawn again, and the toolbar goes where the control is now
+  var redraw = null;
+  new MutationObserver(function () {
+    if (redraw || mode !== 'design' || !selected) return;
+    redraw = setTimeout(function () {
+      redraw = null;
+      var el = mode === 'design' ? domOf(selected) : null;
+      if (el && !el.classList.contains('dsg-sel')) highlight(false);
+      else if (tools) placeTools();
+    }, 50);
+  }).observe(document.getElementById('content'), { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
 
   // A render is a new view, and a new view starts at its top: what was
   // scrolled in the old one is scrolled there again, or every letter typed
@@ -220,20 +234,32 @@ sap.ui.define([
   // leave the canvas blank and every later edit unseen.
   var RENDER_TIMEOUT = 20000;
   var renderSeq = 0;
+  // what UI5 logged as an error of this view, each once: `rendered` clears
+  // the designer's line, so it is said again after it - of a view that only
+  // takes another model, what its XML brought up
+  var logged = [];
+  var xmlErrors = [];
+  function isRendered() {
+    post({ type: 'rendered' });
+    logged.forEach(function (text) { post({ type: 'ui5log', message: text }); });
+  }
   function render(msg) {
     if (rendering) { pending = msg; return; }
+    lastModel = JSON.stringify(msg.model);
     if (msg.xml === lastXml && view) {
       try {
+        logged = xmlErrors.slice();
         view.getModel().setData(msg.model);
         highlight(false);
         showError('');
-        post({ type: 'rendered' }); // the view on the canvas is the design's again
+        isRendered(); // the view on the canvas is the design's again
       } catch (err) {
         fail('The model does not apply', err);
       }
       return;
     }
     rendering = true;
+    logged = [];
     var seq = ++renderSeq;
     var done = false;
     function finish() {
@@ -267,6 +293,7 @@ sap.ui.define([
     promise.then(function (v) {
       if (done) { destroyView(v); return; } // timed out meanwhile: the next render owns the canvas
       try {
+        xmlErrors = logged.slice();
         sandboxSafeUploader();
         v.setModel(new JSONModel(msg.model));
         var places = scrolled();
@@ -278,7 +305,7 @@ sap.ui.define([
         v.addEventDelegate({ onAfterRendering: function () { if (keeping && view === v) scrollAgain(places); } });
         v.placeAt('content');
         showError('');
-        post({ type: 'rendered' });
+        isRendered();
         setTimeout(function () {
           if (view !== v) return;
           scrollAgain(places);
@@ -405,6 +432,8 @@ sap.ui.define([
     } else if (msg.type === 'dragover' || msg.type === 'dragleave' || msg.type === 'drop') {
       dragAt(msg);
     } else if (msg.type === 'mode') {
+      // back from Try: what was typed there is not the design's
+      if (mode !== 'design' && msg.mode === 'design' && view && view.getModel() && lastModel) view.getModel().setData(JSON.parse(lastModel));
       mode = msg.mode;
       mark('dsg-hover', null);
       highlight(false);
@@ -436,6 +465,15 @@ sap.ui.define([
         post({ type: 'select', id: id || 'root', extend: extend });
       }
     }, true);
+  });
+
+  // on a touch screen UI5 makes its press from the touch itself, before any
+  // click: it does not see it (not prevented - the finger still scrolls,
+  // and the click above still comes)
+  ['touchstart', 'touchend'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      if (mode === 'design' && !(tools && tools.contains(e.target))) e.stopPropagation();
+    }, { capture: true, passive: true });
   });
 
   // the context menu is the designer's, for the control under the pointer
@@ -497,7 +535,8 @@ sap.ui.define([
     var x = Number(msg.x);
     var y = Number(msg.y);
     if (msg.type === 'dragleave' || isNaN(x) || isNaN(y)) { markDrop(null); return; }
-    var target = document.elementFromPoint(x, y);
+    // the toolbar lies over the view, the drag goes to what is under it
+    var target = document.elementsFromPoint(x, y).filter(function (el) { return !(tools && tools.contains(el)); })[0] || null;
     if (msg.type === 'drop') dropOn(target, y, String(msg.data || ''));
     else dragOver(target, y);
   }
@@ -517,15 +556,15 @@ sap.ui.define([
   // it cannot parse, a renderer that gave up) reaches the designer too -
   // the canvas may look fine or empty and nobody knows why
   sap.ui.require(['sap/base/Log'], function (Log) {
-    var seen = {};
     Log.addLogListener({
       onLogEntry: function (entry) {
         if (entry.level > Log.Level.ERROR) return;
         var text = String(entry.message || '');
         if (/Parameters: The following parameters|could not be loaded from|sap-ui-version\.json/.test(text)) return; // local trees, not the view
-        if (seen[text]) return;
-        seen[text] = true;
-        post({ type: 'ui5log', message: text.slice(0, 300) });
+        text = text.slice(0, 300);
+        if (logged.indexOf(text) >= 0) return;
+        logged.push(text);
+        post({ type: 'ui5log', message: text });
       },
     });
   });
@@ -567,9 +606,11 @@ sap.ui.define([
   });
 
   // `theme`: the one UI5 runs - its default, when it does not have the one
-  // asked for (Belize on a newer release)
+  // asked for (Belize on a newer release); `page`: this page load, so the
+  // editor tells a `ready` said twice from that of the next canvas
+  var page = Date.now().toString(36) + Math.random().toString(36).slice(2);
   function ready() {
-    post({ type: 'ready', version: sap.ui.version, theme: core.getConfiguration().getTheme() });
+    post({ type: 'ready', version: sap.ui.version, theme: core.getConfiguration().getTheme(), page: page });
   }
   // the editor may have started this frame before it listened (index.html):
   // it says hello once it does, and hears `ready` again

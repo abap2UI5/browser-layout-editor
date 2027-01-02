@@ -13,7 +13,7 @@ import { openInlineEdit, closeInlineEdit } from './inline.js';
 import { previewUrl } from './preview-url.js';
 import { canvasScale } from './device.js';
 import { minorOf } from './ui5field.js';
-import { quartzFor } from './canvas-theme.js';
+import { canvasTheme, quartzFor } from './canvas-theme.js';
 
 
 let previewTimer = null;
@@ -285,14 +285,20 @@ function describeUnknown() {
   for (const c of todo) describeControl(c).then(() => emitChange()).catch(() => {});
 }
 
+let readyPage = null; // which page load of the canvas said `ready` last
 window.addEventListener('message', (e) => {
   const msg = e.data || {};
   if (msg.source !== 'dsg-preview' || e.source !== $('#preview').contentWindow) return;
   const count = () => { document.body.dataset.renders = String(Number(document.body.dataset.renders || 0) + 1); };
   if (msg.type === 'ready') {
-    // said twice when the canvas was started early and asked again
-    if (state.previewReady) return;
+    // said twice when the canvas was started early and asked again. Another
+    // page's `ready` is none of these: a canvas loaded while the one before
+    // still started hears both, and only the last one is there to render
+    if (state.previewReady && msg.page === readyPage) return;
+    readyPage = msg.page;
     state.previewReady = true;
+    defaultsOf.clear();
+    asking.clear();
     previewStatus('');
     ui5FieldError('');
     $('#ui5version').placeholder = `latest - ${msg.version}`;
@@ -303,6 +309,8 @@ window.addEventListener('message', (e) => {
     emitChange();
     if (ui5Seen) ui5Seen(msg.version);
     checkTheme(msg);
+    // the editor's appearance changed while UI5 loaded: nobody heard it
+    if ((state.prefs.theme || 'auto') === 'auto') themePreview(canvasTheme());
   } else if (msg.type === 'described') {
     const d = describing.get(msg.key);
     if (!d) return;
