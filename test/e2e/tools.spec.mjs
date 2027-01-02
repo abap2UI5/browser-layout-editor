@@ -152,6 +152,19 @@ test('a finger finds the small controls: 24px at least', async ({ browser, ui5 }
   await context.close();
 });
 
+test('the context menu scrolls to its last entry on a phone held sideways', async ({ designer: page }) => {
+  await page.setViewportSize({ width: 740, height: 340 });
+  await page.locator('#phoneTabs [data-pane="drawer"]').click();
+  await page.locator('.rail-btn[data-panel="layers"]').click();
+  await page.locator('.lrow[data-id]').nth(4).click({ button: 'right' });
+  const menu = page.locator('.menu.ctx');
+  const box = await menu.boundingBox();
+  expect(box.y + box.height).toBeLessThanOrEqual(340);
+  const before = await page.locator('.lrow[data-id]').count();
+  await menu.getByRole('menuitem', { name: /^Delete/ }).click();
+  await expect(page.locator('.lrow[data-id]')).toHaveCount(before - 1);
+});
+
 test('mobile toolbar keeps live settings when returning to the desktop', async ({ designer: page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.locator('#btnAppSettings').click();

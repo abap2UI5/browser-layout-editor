@@ -386,7 +386,9 @@ table.rows .nested-rows { margin: 2px 0 2px 12px; border-left: 2px solid var(--l
 .starter-wrap .starter { flex: 1; }
 .starter-wrap .remove { position: absolute; top: 6px; right: 6px; }
 /* the context menu of a control */
-.menu.ctx { position: fixed; top: 0; left: 0; z-index: 60; min-width: 220px; }
+.menu.ctx { position: fixed; top: 0; left: 0; z-index: 60; min-width: 220px; max-height: calc(100dvh - 8px); overflow-y: auto; }
+/* in a menu that scrolls the entries keep their height */
+.menu.ctx > * { flex: none; }
 .menu.ctx button { display: flex; justify-content: space-between; gap: 16px; }
 .menu.ctx button kbd { border: none; padding: 0; }
 .menu.ctx button.danger { color: var(--error); }
