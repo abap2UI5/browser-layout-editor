@@ -57,7 +57,7 @@ export function renderCode() {
   const hl = state.code === 'abap' ? highlightAbapLine : highlightXmlLine;
   pre.innerHTML = lines.map((l, i) => {
     const n = nodeIds[i] && nodeIds[i] !== 'root' ? ` data-node="${nodeIds[i]}"` : '';
-    return `<span class="ln" data-n="${i + 1}"${n}>${hl(l) || ' '}</span>`;
+    return `<span class="ln" data-n="${i + 1}"${n}>${hl(l) || '<br>'}</span>`;
   }).join('');
   highlightCode(false);
 }
@@ -81,7 +81,7 @@ function renderDiff(pre, d) {
   }
   pre.innerHTML = h.lines.map((l) => (l.op === '…'
     ? `<span class="ln skip">⋯ ${l.count} unchanged line${l.count === 1 ? '' : 's'}</span>`
-    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || ' '}</span>`)).join('');
+    : `<span class="ln ${l.op === '+' ? 'add' : l.op === '-' ? 'del' : ''}" data-n="${l.op === '-' ? l.a : l.b}">${highlightAbapLine(l.text) || '<br>'}</span>`)).join('');
 }
 
 // what the tab shows, as text: the class, the view, or the changes as a
