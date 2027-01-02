@@ -940,10 +940,11 @@ export function validate(design) {
       if (v.m === 'x') {
         // {/NAME}, {= ${/NAME} }, {path:'/NAME'}: the class sends the data of
         // its attributes, in upper case, and nothing else. An opened class
-        // may declare one the Data tab has not
+        // may declare one the Data tab has not, and a path like /ProductSet
+        // is an OData model's, which a class can set for its view
         const paths = [...String(v.v ?? '').matchAll(/(?:\{\s*|\bpath\s*:\s*['"])\/([A-Za-z0-9_]+)/g)].map((m) => m[1]);
         for (const name of new Set(paths)) {
-          if (!sent.has(name)) issues.push({ level: 'warning', text: `${n.type}.${p} names /${name}, which is not an attribute - it stays empty`, node: n.id, prop: p });
+          if (!sent.has(name) && (name === name.toUpperCase() || sent.has(name.toUpperCase()))) issues.push({ level: 'warning', text: `${n.type}.${p} names /${name}, which is not an attribute - it stays empty`, node: n.id, prop: p });
         }
       }
       if (v.m === 'b' && !names.has(v.v)) {

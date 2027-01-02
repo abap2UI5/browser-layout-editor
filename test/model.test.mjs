@@ -169,9 +169,9 @@ test('an expression that names an attribute the class has not is said', () => {
   const d = createDesign();
   d.attributes = [{ name: 'name', type: 'string', value: '' }];
   const text = createNode('Text');
-  text.props.text = { m: 'x', v: "{= ${/NAME} + ${/GONE} + ${/GONE} + ${device>/system/phone} + '/NO' }" };
+  text.props.text = { m: 'x', v: "{= ${/NAME} + ${/GONE} + ${/GONE} + ${device>/system/phone} + ${/ProductSet} + ${/name} + '/NO' }" };
   insertNode(d, text, page(d).id);
-  assert.deepEqual(validate(d).filter((i) => i.prop === 'text').map((i) => i.text), ['Text.text names /GONE, which is not an attribute - it stays empty']);
+  assert.deepEqual(validate(d).filter((i) => i.prop === 'text').map((i) => i.text), ['GONE', 'name'].map((x) => `Text.text names /${x}, which is not an attribute - it stays empty`));
 });
 
 test('an attribute may not take the name of a method of the class', () => {
